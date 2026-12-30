@@ -1,14 +1,16 @@
-package org.mqtt2wear.mobile.settings
+package org.mqtt2wear.wear.settings
 
-import org.mqtt2wear.common.PollInterval
+import org.mqtt2wear.wear.PollInterval
 
 /**
- * Everything the phone needs to poll one MQTT topic and relay it to the watch. [jsonField] empty
+ * Everything the watch needs to join the tailnet and poll one MQTT topic, entered entirely on
+ * the watch itself -- there is no phone companion app to configure this from. [jsonField] empty
  * means the payload is treated as plain text (trimmed, used as-is); non-empty is a dot-separated
  * path into a JSON object payload (e.g. "battery.percent").
  */
-data class Mqtt2WearSettings(
+data class Settings(
     val enabled: Boolean = false,
+    val authKey: String = "",
     val host: String = "",
     val port: Int = 1883,
     val useTls: Boolean = false,
@@ -20,5 +22,5 @@ data class Mqtt2WearSettings(
     val intervalMinutes: Int = PollInterval.DEFAULT.minutes,
 ) {
     val isConfigured: Boolean
-        get() = host.isNotBlank() && topic.isNotBlank() && port in 1..65535
+        get() = authKey.isNotBlank() && host.isNotBlank() && topic.isNotBlank() && port in 1..65535
 }

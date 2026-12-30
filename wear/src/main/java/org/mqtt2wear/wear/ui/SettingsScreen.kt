@@ -1,0 +1,253 @@
+package org.mqtt2wear.wear.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import android.app.RemoteInput
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.Text
+import androidx.wear.input.RemoteInputIntentHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.mqtt2wear.wear.PollInterval
+import org.mqtt2wear.wear.alarm.AlarmScheduler
+import org.mqtt2wear.wear.gomobile.TailscaleMqttFetcher
+import org.mqtt2wear.wear.settings.Settings
+import org.mqtt2wear.wear.settings.SettingsStore
+
+private const val REMOTE_INPUT_KEY = "mqtt2wear_field"
+
+@Composable
+fun SettingsScreen(store: SettingsStore) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var settings by remember { mutableStateOf<Settings?>(null) }
+    LaunchedEffect(Unit) { settings = store.current() }
+
+    var exactAlarmGranted by remember { mutableStateOf(AlarmScheduler.canScheduleExactAlarms(context)) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var pendingField by remember { mutableStateOf<String?>(null) }
+
+    val remoteInputLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val text = result.data?.let { RemoteInput.getResultsFromIntent(it) }
+            ?.getCharSequence(REMOTE_INPUT_KEY)?.toString()
+        val field = pendingField
+        pendingField = null
+        val current = settings
+        if (text == null || field == null || current == null) return@rememberLauncherForActivityResult
+
+        val updated = when (field) {
+            "authKey" -> current.copy(authKey = text)
+            "host" -> current.copy(host = text)
+            "port" -> current.copy(port = text.toIntOrNull() ?: current.port)
+            "topic" -> current.copy(topic = text)
+            "username" -> current.copy(username = text)
+            "password" -> current.copy(password = text)
+            "jsonField" -> current.copy(jsonField = text)
+            "unitLabel" -> current.copy(unitLabel = text)
+            else -> current
+        }
+        settings = updated
+        scope.launch { store.update(updated) }
+    }
+
+    fun launchRemoteInput(field: String, label: String) {
+        pendingField = field
+        val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+        RemoteInputIntentHelper.putRemoteInputsExtra(
+            intent,
+            listOf(RemoteInput.Builder(REMOTE_INPUT_KEY).setLabel(label).build()),
+        )
+        remoteInputLauncher.launch(intent)
+    }
+
+    val current = settings ?: return
+
+    ScalingLazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        item {
+            Text("mqtt2wear", style = MaterialTheme.typography.title2)
+        }
+
+        if (!exactAlarmGranted) {
+            item {
+                SettingChip(
+                    label = "Grant exact-alarm permission",
+                    value = "needed for accurate timing",
+                    onClick = {
+                        context.startActivity(
+                            Intent(
+                                AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:" + context.packageName),
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+
+        item {
+            SettingChip(
+                label = "Enabled",
+                value = if (current.enabled) "on" else "off",
+                onClick = {
+                    val updated = current.copy(enabled = !current.enabled)
+                    settings = updated
+                    scope.launch {
+                        store.update(updated)
+                        if (updated.enabled && updated.isConfigured) {
+                            AlarmScheduler.scheduleNext(context, 0)
+                        } else {
+                            AlarmScheduler.cancel(context)
+                        }
+                    }
+                },
+            )
+        }
+
+        item {
+            SettingChip(
+                label = "Tailscale auth key",
+                value = if (current.authKey.isBlank()) "not set" else "••••••••",
+                onClick = { launchRemoteInput("authKey", "Tailscale auth key") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Broker host",
+                value = current.host.ifBlank { "not set" },
+                onClick = { launchRemoteInput("host", "Broker host") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Port",
+                value = current.port.toString(),
+                onClick = { launchRemoteInput("port", "Port") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Use TLS",
+                value = if (current.useTls) "on" else "off",
+                onClick = {
+                    val updated = current.copy(useTls = !current.useTls)
+                    settings = updated
+                    scope.launch { store.update(updated) }
+                },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Topic",
+                value = current.topic.ifBlank { "not set" },
+                onClick = { launchRemoteInput("topic", "Topic") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Username (optional)",
+                value = current.username.ifBlank { "not set" },
+                onClick = { launchRemoteInput("username", "Username") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Password (optional)",
+                value = if (current.password.isBlank()) "not set" else "••••••••",
+                onClick = { launchRemoteInput("password", "Password") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "JSON field (optional)",
+                value = current.jsonField.ifBlank { "none -- plain text" },
+                onClick = { launchRemoteInput("jsonField", "JSON field, e.g. battery.percent") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Unit label",
+                value = current.unitLabel.ifBlank { "none" },
+                onClick = { launchRemoteInput("unitLabel", "Unit label, e.g. %") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Poll interval",
+                value = "${current.intervalMinutes}m",
+                onClick = {
+                    val next = PollInterval.entries
+                        .map { it.minutes }
+                        .let { it[(it.indexOf(current.intervalMinutes) + 1).mod(it.size)] }
+                    val updated = current.copy(intervalMinutes = next)
+                    settings = updated
+                    scope.launch { store.update(updated) }
+                },
+            )
+        }
+
+        item {
+            Chip(
+                onClick = {
+                    val toTest = current
+                    scope.launch {
+                        testing = true
+                        testResult = null
+                        testResult = try {
+                            val value = withContext(Dispatchers.IO) { TailscaleMqttFetcher.fetchOnce(context, toTest) }
+                            "Got \"$value${toTest.unitLabel}\""
+                        } catch (e: Exception) {
+                            "Failed: ${e.message}"
+                        } finally {
+                            testing = false
+                        }
+                    }
+                },
+                enabled = current.isConfigured && !testing,
+                label = { Text(if (testing) "Testing..." else "Test now") },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ChipDefaults.primaryChipColors(),
+            )
+        }
+
+        testResult?.let { result ->
+            item {
+                Text(result, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingChip(label: String, value: String, onClick: () -> Unit) {
+    Chip(
+        onClick = onClick,
+        label = { Text(label) },
+        secondaryLabel = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ChipDefaults.secondaryChipColors(),
+    )
+}

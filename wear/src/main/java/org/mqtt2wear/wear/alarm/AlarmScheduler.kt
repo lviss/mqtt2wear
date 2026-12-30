@@ -1,4 +1,4 @@
-package org.mqtt2wear.mobile.alarm
+package org.mqtt2wear.wear.alarm
 
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -15,7 +15,7 @@ import android.os.Build
  */
 object AlarmScheduler {
     private const val REQUEST_CODE = 1001
-    private const val ACTION = "org.mqtt2wear.mobile.action.POLL"
+    private const val ACTION = "org.mqtt2wear.wear.action.POLL"
 
     private fun pendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, PollAlarmReceiver::class.java).setAction(ACTION)

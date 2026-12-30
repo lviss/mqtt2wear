@@ -1,101 +1,93 @@
 # mqtt2wear
 
-[![Get the phone app on Obtainium](https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/lviss/mqtt2wear)
+[![Get it on Obtainium](https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/lviss/mqtt2wear)
 
-Relay one MQTT topic to a Wear OS watch-face complication, without the watch needing to connect
-to anything itself.
+Show one MQTT topic's value as a Wear OS watch-face complication — nothing else involved. No
+phone app, no pairing, no background sync of any kind between devices. The watch joins your
+Tailscale network directly and reads the value itself.
 
 Built originally to show a Tesla's battery percentage on a Pixel Watch 3, but there's nothing
 Tesla-specific about it: point it at any broker/topic and it'll show whatever's there.
 
 ## How it works
 
-Two apps:
+The watch wakes up on a schedule you pick (1/5/10/30 minutes), joins your tailnet using an
+embedded userspace Tailscale client, connects to your MQTT broker, reads the topic's retained
+value, disconnects from both, and leaves the tailnet — then goes back to sleep until the next
+cycle. It never holds a connection open.
 
-- **Phone app** - connects to your MQTT broker on a schedule you pick (1/5/10/30 minutes), reads
-  the topic's retained value, and pushes it to the watch. This is also where you configure
-  host/port/topic/credentials, so it's the one place that needs network access to your broker -
-  handy if that broker is only reachable over a VPN like Tailscale, since the phone's VPN already
-  covers it.
-- **Watch app** - does nothing but cache whatever the phone last sent and offer it as a
-  complication (`MQTT value`) you can add to any watch face. No network code on the watch at all.
-
-The phone connects, reads one retained message, and disconnects - it never holds an MQTT
-connection open, which is what makes the "poll every N minutes" battery tradeoff meaningful rather
-than cosmetic.
+This app used to be a phone+watch pair, with the phone relaying MQTT data to the watch over
+Android's Wear Data Layer. That path turned out to be fundamentally broken on a GrapheneOS phone
+— Android's `CompanionDeviceManager` rejects a non-Google-attested phone's secure channel outright,
+which both of Android's Wear sync APIs depend on, and no permission or workaround fixes that; see
+[AGENTS.md](AGENTS.md) for the full story. Removing the phone from the picture entirely sidesteps
+it, and is arguably the better design anyway — one less thing to pair, one less thing that can
+silently stop syncing.
 
 ## Installing
 
 Pick one:
 
-- **Download from Obtainium** - Obtainium checks GitHub for updates and is free & open-source.
-  Add this repo as **two separate apps** in Obtainium, one per APK, since each release has both:
-  - Phone app: use the badge above, or add `https://github.com/lviss/mqtt2wear` and set
-    **"APK filter regex"** (in that app's Obtainium settings) to `mobile`.
-  - Watch app: same repo URL, but with the filter regex set to `wear`. Obtainium currently only
-    installs to the device it's running on, so install this on the *watch itself* (via its own
-    Play Store or sideloaded), not from the phone.
+- **Download from Obtainium** — Obtainium checks GitHub for updates and is free & open-source. Use
+  the badge above, or add `https://github.com/lviss/mqtt2wear` directly. Turn on **"Include
+  prereleases"** if you want to track a specific pull request's build instead of only tagged
+  releases.
+- **Download a release** — see the [Releases page](https://github.com/lviss/mqtt2wear/releases)
+  for a signed APK attached to each tagged release (`mqtt2wear-vX.Y.Z.apk`) and to each open pull
+  request's pre-release.
+- **Build it yourself** — see "Building" below.
 
-  Turn on **"Include prereleases"** for either app if you want to track a specific pull request's
-  build instead of only tagged releases - see "Releases and pre-releases" below.
-- **Download a release** - see the [Releases page](https://github.com/lviss/mqtt2wear/releases)
-  for signed APKs attached to each tagged release (`mqtt2wear-mobile-vX.Y.Z.apk` and
-  `mqtt2wear-wear-vX.Y.Z.apk`) and to each open pull request's pre-release.
-- **Build it yourself** - with [Android Studio](https://developer.android.com/studio) installed,
-  open this project; or from a terminal with JDK 17 and the Android SDK installed:
-
-  ```sh
-  ./gradlew :mobile:assembleDebug :wear:assembleDebug
-  ```
-
-  APKs land at `mobile/build/outputs/apk/debug/mobile-debug.apk` and
-  `wear/build/outputs/apk/debug/wear-debug.apk`.
-
-Install the phone APK on your phone and the watch APK on your watch (`adb install` over Wi-Fi
-debugging works well for the watch, since it won't show up for a regular USB install).
+Install the APK on the **watch itself** — not the phone (there is no phone app). `adb install`
+over Wi-Fi debugging is the easiest way to sideload onto a watch, since it won't show up as a
+normal USB-connected install target.
 
 ## Setting it up
 
-1. Open the phone app, fill in your broker's host, port, and topic (plus username/password and
-   TLS if your broker needs them).
-2. Optionally set a JSON field path (e.g. `battery.percent`) if your topic's payload is a JSON
-   object rather than a plain number/string, and a unit label (e.g. `%`) to show next to the
-   value on the watch.
-3. Tap **Test & push to watch now** to confirm it can read a value *and* immediately push it to
-   the watch, rather than waiting for the schedule.
-4. Pick a poll interval and flip **Enabled** on, then **Save**.
-5. On Android 12+, if the app says it needs the exact-alarm permission, tap through to grant it -
-   without it, poll timing degrades to "whenever Android feels like it" instead of the interval
-   you picked.
-6. On the watch, long-press the watch face, edit it, and add the **MQTT value** complication to a
-   slot.
+Everything is configured on the watch — there's no companion app to do it from. Long-press the
+watch face, open mqtt2wear, and tap through each row:
 
-The watch shows nothing (`--`) until the phone's first successful poll reaches it.
+1. **Tailscale auth key** — generate one in your [Tailscale admin console](https://login.tailscale.com/admin/settings/keys).
+   A reusable, non-expiring key is the least annoying choice for a device you won't want to
+   re-authenticate by hand.
+2. **Broker host**, **port**, **topic** (plus username/password and TLS if your broker needs
+   them).
+3. Optionally a **JSON field** path (e.g. `battery.percent`) if your topic's payload is a JSON
+   object rather than a plain number/string, and a **unit label** (e.g. `%`).
+4. Tap **Test now** to confirm the whole cycle — join tailnet, read the value, leave — works
+   before relying on the schedule.
+5. Pick a **poll interval** and flip **Enabled** on.
+6. If it says it needs the exact-alarm permission, tap through to grant it — without it, poll
+   timing degrades to "whenever Android feels like it" instead of the interval you picked.
+7. Long-press the watch face, edit it, and add the **MQTT value** complication to a slot.
+
+Typing a long auth key or hostname on a watch keyboard is tedious — if your watch is paired to a
+phone, Wear OS's own remote-input flow offers your phone's keyboard as an input option
+automatically; that's a platform feature, unrelated to (and unaffected by) the sync issue this
+project hit and removed.
+
+The complication shows nothing (`--`) until the first successful poll.
 
 ## Your MQTT topic needs to retain its value
 
-The phone connects, subscribes, and waits briefly for a message - it doesn't wait around for the
-next time something happens to publish. Your broker needs to be holding the value as a **retained**
+Each cycle subscribes and waits briefly for a message rather than waiting around for the next
+time something happens to publish. Your broker needs to be holding the value as a **retained**
 message, so a fresh subscribe gets it immediately. If you're publishing it yourself, publish with
 the retain flag set.
 
-## Releases and pre-releases
+## Building
 
-Every push to an open pull request builds both APKs and publishes them as that PR's own GitHub
-**pre-release**, tagged `pr-<number>` - handy for trying out a change before it's merged. Pushing
-a `vX.Y.Z` tag publishes a normal (non-prerelease) release instead. Both are built by
-[`.github/workflows/release.yml`](.github/workflows/release.yml); see [AGENTS.md](AGENTS.md) for
-how the two differ and a real caveat around Obtainium not always noticing a PR's pre-release was
-replaced.
+This needs a Go toolchain and `gomobile` in addition to the usual Android build tools, since the
+Tailscale client is embedded Go code cross-compiled into an Android library — see
+[AGENTS.md](AGENTS.md) for exact setup (including a NixOS-specific NDK-patching step that's
+unneeded anywhere else). Once that's in place:
 
-## VPN
+```sh
+./gradlew :wear:assembleDebug
+```
 
-If your broker is only reachable over something like Tailscale, that's fine - the polling happens
-entirely from the phone app using whatever network access the phone already has, so a normal
-Tailscale connection on the phone covers it. The watch itself needs no network access and no VPN
-of its own.
+The APK lands at `wear/build/outputs/apk/debug/wear-debug.apk`.
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for architecture notes and the sharper edges (exact-alarm scheduling,
-the Data Layer contract, battery tradeoffs).
+See [AGENTS.md](AGENTS.md) for architecture notes, the sharper edges (exact-alarm scheduling, the
+embedded Go binding, why there's no phone app), and the full story of why.

@@ -6,13 +6,12 @@ import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
-import org.mqtt2wear.common.PollInterval
-import org.mqtt2wear.wear.sync.ValueStore
+import org.mqtt2wear.wear.cache.ValueStore
 
 /**
  * UPDATE_PERIOD_SECONDS is 0 in the manifest -- this never gets polled by the system on a timer.
- * It only ever (re)renders from [ValueStore]'s cache, and [org.mqtt2wear.wear.sync.ValueListenerService]
- * is what asks the system to call this again, right after a new value lands.
+ * It only ever (re)renders from [ValueStore]'s cache; [org.mqtt2wear.wear.alarm.PollAlarmReceiver]
+ * is what asks the system to call this again, right after each poll cycle finishes.
  *
  * Extends the suspend-friendly wrapper (not ComplicationDataSourceService directly): the plain
  * base class's onComplicationRequest is callback-style, not a suspend fun.
@@ -30,21 +29,17 @@ class ValueComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return null
 
-        val store = ValueStore(applicationContext)
-        store.refreshFromDataLayerIfEmpty()
-        val cached = store.current()
+        val cached = ValueStore(applicationContext).current()
         if (!cached.hasData) {
             return ShortTextComplicationData.Builder(
                 text = PlainComplicationText.Builder("--").build(),
                 contentDescription = PlainComplicationText.Builder(
-                    "mqtt2wear: not yet synced -- configure the phone app",
+                    "mqtt2wear: not yet synced -- configure it on the watch",
                 ).build(),
             ).build()
         }
 
         val ageMs = System.currentTimeMillis() - cached.updatedAtMs
-        val intervalMs = PollInterval.fromMinutes(cached.intervalMinutes).millis
-        val isStale = ageMs > intervalMs * 3
         val display = "${cached.value}${cached.unit}"
 
         val description = buildString {
@@ -52,7 +47,10 @@ class ValueComplicationService : SuspendingComplicationDataSourceService() {
             append(" from MQTT, updated ")
             append(formatAge(ageMs))
             append(" ago")
-            if (isStale) append(" -- phone may be unreachable")
+            if (cached.error.isNotBlank()) {
+                append(" -- last poll failed: ")
+                append(cached.error)
+            }
         }
 
         return ShortTextComplicationData.Builder(

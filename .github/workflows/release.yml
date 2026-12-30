@@ -1,10 +1,8 @@
 name: Release
 
-# Produces two differently-named APKs per release (mqtt2wear-mobile-*, mqtt2wear-wear-*) so
-# Obtainium can tell them apart via its per-app "APK filter regex" -- see README.md. A pushed
-# `vX.Y.Z` tag makes a normal (stable) release; every PR push makes/replaces that PR's own
-# pre-release (tag `pr-<number>`), which Obtainium can pick up if the user enables
-# "Include prereleases" for that app -- see AGENTS.md for the caveats of this.
+# A pushed `vX.Y.Z` tag publishes a normal (stable) release; every push to an open PR
+# publishes/replaces that PR's own pre-release (tag `pr-<number>`), which Obtainium can pick up
+# if you enable "Include prereleases" for this app -- see README.md and AGENTS.md.
 
 on:
   push:
@@ -51,6 +49,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - uses: ./.github/actions/setup-gomobile
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -68,12 +68,12 @@ jobs:
             echo "ANDROID_DEBUG_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
           fi
 
-      - name: Assemble release APKs
+      - name: Assemble release APK
         env:
           ANDROID_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASSWORD }}
           ANDROID_DEBUG_KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
           ANDROID_DEBUG_KEY_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEY_PASSWORD }}
-        run: ./gradlew :mobile:assembleRelease :wear:assembleRelease --no-daemon
+        run: ./gradlew :wear:assembleRelease --no-daemon
 
       - name: Resolve release metadata
         id: vars
@@ -106,11 +106,10 @@ jobs:
             echo "notes=Pre-release build of #$pr at $sha. Replaced on every push to this PR." >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Collect and rename APKs for Obtainium
+      - name: Collect and rename APK
         run: |
           mkdir -p release-assets
-          cp mobile/build/outputs/apk/release/*.apk "release-assets/mqtt2wear-mobile-${{ steps.vars.outputs.suffix }}.apk"
-          cp wear/build/outputs/apk/release/*.apk "release-assets/mqtt2wear-wear-${{ steps.vars.outputs.suffix }}.apk"
+          cp wear/build/outputs/apk/release/*.apk "release-assets/mqtt2wear-${{ steps.vars.outputs.suffix }}.apk"
 
       - name: Publish release
         env:

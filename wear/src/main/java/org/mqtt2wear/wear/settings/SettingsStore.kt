@@ -1,4 +1,4 @@
-package org.mqtt2wear.mobile.settings
+package org.mqtt2wear.wear.settings
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -12,11 +12,12 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "mqtt2wear_settings")
 
-/** Persists [Mqtt2WearSettings] via DataStore; the only place either process touches it. */
-class SettingsRepository(private val context: Context) {
+/** Persists [Settings] via DataStore -- the only place on-watch settings are read or written. */
+class SettingsStore(private val context: Context) {
 
     private object Keys {
         val ENABLED = booleanPreferencesKey("enabled")
+        val AUTH_KEY = stringPreferencesKey("auth_key")
         val HOST = stringPreferencesKey("host")
         val PORT = intPreferencesKey("port")
         val USE_TLS = booleanPreferencesKey("use_tls")
@@ -28,10 +29,11 @@ class SettingsRepository(private val context: Context) {
         val INTERVAL_MINUTES = intPreferencesKey("interval_minutes")
     }
 
-    val settings: Flow<Mqtt2WearSettings> = context.dataStore.data.map { prefs ->
-        val defaults = Mqtt2WearSettings()
-        Mqtt2WearSettings(
+    val settings: Flow<Settings> = context.dataStore.data.map { prefs ->
+        val defaults = Settings()
+        Settings(
             enabled = prefs[Keys.ENABLED] ?: defaults.enabled,
+            authKey = prefs[Keys.AUTH_KEY] ?: defaults.authKey,
             host = prefs[Keys.HOST] ?: defaults.host,
             port = prefs[Keys.PORT] ?: defaults.port,
             useTls = prefs[Keys.USE_TLS] ?: defaults.useTls,
@@ -44,11 +46,12 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
-    suspend fun current(): Mqtt2WearSettings = settings.first()
+    suspend fun current(): Settings = settings.first()
 
-    suspend fun update(settings: Mqtt2WearSettings) {
+    suspend fun update(settings: Settings) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ENABLED] = settings.enabled
+            prefs[Keys.AUTH_KEY] = settings.authKey
             prefs[Keys.HOST] = settings.host
             prefs[Keys.PORT] = settings.port
             prefs[Keys.USE_TLS] = settings.useTls
