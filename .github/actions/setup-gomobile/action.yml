@@ -21,7 +21,11 @@ runs:
     - name: Install Android NDK
       shell: bash
       run: |
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.3.13750724" > /dev/null
+        # (yes || true): the default composite-action shell is `bash -e -o pipefail`, and `yes`
+        # gets SIGPIPE'd once sdkmanager stops reading stdin -- pipefail then reports that as the
+        # whole pipeline failing even though sdkmanager itself succeeded. `|| true` keeps yes's
+        # exit code from ever being the non-zero one pipefail picks up.
+        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.3.13750724" > /dev/null
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
     - name: gomobile init

@@ -163,6 +163,14 @@ the complication is event-driven, not polled by the system on a timer.
 
 ## Build/tooling sharp edges unrelated to any of the above
 
+- **`yes | sdkmanager --install ...` fails under `pipefail`**, which is the default shell mode
+  for a GitHub composite action's `run:` steps (`bash -e -o pipefail`). `sdkmanager` stops reading
+  stdin once it's done consuming license prompts, SIGPIPE's `yes`, and `pipefail` reports that
+  SIGPIPE as the whole pipeline failing even though `sdkmanager` itself exits 0 -- confirmed live
+  in CI (`.github/actions/setup-gomobile`), not reproduced locally since a plain interactive shell
+  isn't running under `pipefail`. Fix: `(yes || true) | sdkmanager ...` so `yes`'s exit status is
+  never the one `pipefail` latches onto.
+
 - **XML comments can't contain `--` anywhere, including inside prose, not just as a delimiter.**
   Hit repeatedly while writing `AndroidManifest.xml` comments with an em-dash-style `--` in the
   prose -- every time, `processDebugMainManifest` fails with `The string "--" is not permitted
