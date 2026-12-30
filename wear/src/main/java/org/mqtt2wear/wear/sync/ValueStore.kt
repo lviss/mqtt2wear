@@ -11,9 +11,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.mqtt2wear.common.Mqtt2WearContract
 import org.mqtt2wear.common.PollInterval
 import java.util.concurrent.TimeUnit
@@ -67,13 +69,21 @@ class ValueStore(private val context: Context) {
      * nothing ever arrived. Only queries if the cache is actually empty, and is a no-op (not an
      * error) if the Data Layer has nothing either -- that's still a legitimate "nothing has been
      * pushed yet" state.
+     *
+     * `Tasks.await` blocks the calling thread and asserts it is never the main thread -- a real
+     * call site crashed here with `IllegalStateException: Must not be called on the main
+     * application thread`, because `WearMainActivity`'s `LaunchedEffect(Unit)` runs this suspend
+     * fun on Compose's main dispatcher. `withContext(Dispatchers.IO)` makes this safe to call
+     * from any suspend context, not just ones already off the main thread.
      */
     suspend fun refreshFromDataLayerIfEmpty() {
         if (current().hasData) return
 
         val uri = Uri.Builder().scheme("wear").path(Mqtt2WearContract.VALUE_PATH).build()
         val items = try {
-            Tasks.await(Wearable.getDataClient(context).getDataItems(uri), 10, TimeUnit.SECONDS)
+            withContext(Dispatchers.IO) {
+                Tasks.await(Wearable.getDataClient(context).getDataItems(uri), 10, TimeUnit.SECONDS)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "refreshFromDataLayerIfEmpty: query failed", e)
             return
