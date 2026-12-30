@@ -79,6 +79,31 @@ release, architecture, and sharp-edge notes that should travel with the code.
   `/home/ai/android-sdk-test` respectively -- none of these are set by default in this
   environment. GitHub Actions CI needs none of this (plain Ubuntu runners run the prebuilt AAPT2
   fine); don't add the override to `ci.yml`.
+- **XML comments can't contain `--` anywhere, including inside prose, not just as a delimiter.**
+  Hit this twice while writing AndroidManifest.xml comments (`... has nothing to show -- see
+  AGENTS.md` and `... sample -- must match ...`) -- both failed `processDebugMainManifest` with
+  `The string "--" is not permitted within comments`, an XML spec rule the manifest merger
+  enforces strictly. Use a semicolon or just a plain period instead of an em-dash-style `--` in
+  any manifest XML comment.
+- **Debugging a confirmed-successful push that never reaches the watch's own cache**: a real
+  session hit exactly this (phone's test button reported success, watch stayed on "Not synced
+  yet"). `ValueListenerService`/`ValueStore` only had one way to learn about data -- the live
+  `DATA_CHANGED` broadcast -- with zero visibility into whether that broadcast was even reaching
+  the watch at all. Fixed two ways, both worth keeping regardless of what the original root cause
+  turns out to be: (1) `Log.d`/`Log.w` under tag `Mqtt2WearSync` at every step of
+  `ValueListenerService.onDataChanged` (event count, each event's type/path, match/no-match,
+  save success) -- `adb logcat -s Mqtt2WearSync:*` on the *watch* is the only way to see whether
+  the manifest-registered listener is even being invoked, since nothing on the phone side can
+  prove that; (2) `ValueStore.refreshFromDataLayerIfEmpty()`, called from both
+  `WearMainActivity`'s first composition and `ValueComplicationService.onComplicationRequest`
+  when the cache is empty -- it directly queries `DataClient.getDataItems()` for the current value
+  instead of only ever waiting on a future change event, which also fixes a real edge case on its
+  own (a cache that's empty because the watch app wasn't installed/listening yet when the phone's
+  last push landed, not because nothing was ever pushed). Also switched the manifest's `<data>`
+  match from exact `android:path` to `android:pathPrefix`, matching Google's own Data Layer
+  manifest-listener sample more literally -- not confirmed as *the* bug, but a plausible one given
+  an exact-path mismatch fails completely silently (a non-matching event is just dropped, with no
+  error surfaced anywhere), so there was no reason to keep the stricter form unconfirmed-safe.
 - **The settings screen's test button pushes to the watch, not just the phone.** It originally
   only called `MqttFetcher.fetchOnce` and showed the result in the UI -- a real user confusingly
   saw "Test" succeed while the watch stayed on "Not synced yet", because nothing on that path

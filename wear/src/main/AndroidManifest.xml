@@ -34,11 +34,13 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-                <!-- Must match Mqtt2WearContract.VALUE_PATH; XML can't reference that constant. -->
+                <!-- pathPrefix (not the stricter exact-match path), matching Google's own
+                     Data Layer manifest-listener sample; must match Mqtt2WearContract.VALUE_PATH,
+                     which XML can't reference directly. -->
                 <data
                     android:scheme="wear"
                     android:host="*"
-                    android:path="/mqtt2wear/value" />
+                    android:pathPrefix="/mqtt2wear/value" />
             </intent-filter>
         </service>
 

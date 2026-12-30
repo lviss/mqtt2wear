@@ -30,7 +30,9 @@ class ValueComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return null
 
-        val cached = ValueStore(applicationContext).current()
+        val store = ValueStore(applicationContext)
+        store.refreshFromDataLayerIfEmpty()
+        val cached = store.current()
         if (!cached.hasData) {
             return ShortTextComplicationData.Builder(
                 text = PlainComplicationText.Builder("--").build(),

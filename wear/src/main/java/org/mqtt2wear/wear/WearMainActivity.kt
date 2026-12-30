@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,8 @@ class WearMainActivity : ComponentActivity() {
 
 @Composable
 private fun WearStatusScreen(store: ValueStore) {
+    LaunchedEffect(Unit) { store.refreshFromDataLayerIfEmpty() }
+
     val cached by store.cached.collectAsState(initial = CachedValue())
 
     Box(
