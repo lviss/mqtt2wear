@@ -79,6 +79,26 @@ release, architecture, and sharp-edge notes that should travel with the code.
   `/home/ai/android-sdk-test` respectively -- none of these are set by default in this
   environment. GitHub Actions CI needs none of this (plain Ubuntu runners run the prebuilt AAPT2
   fine); don't add the override to `ci.yml`.
+- **DataClient's `putDataItem` succeeding does not mean the watch ever receives anything --
+  confirmed live on a GrapheneOS phone.** A real debugging session had the phone report success
+  on every push (`putDataItem`'s `Task` completed, `NodeClient.connectedNodes` showed the watch
+  connected/nearby throughout), while the watch's own `DataClient.getDataItems()` query for the
+  same path kept returning completely empty, for as long as was tested. GrapheneOS runs Play
+  Services sandboxed/unprivileged rather than as the privileged system component stock Android
+  gives it, which plausibly starves whatever background daemon `DataClient`'s eventual-consistency
+  sync depends on -- not confirmed as *the* definitive cause, but consistent with every symptom
+  observed (Bluetooth-level things like notification mirroring and battery % kept working fine
+  throughout, since those don't depend on that daemon). The fix that was shipped regardless of
+  root cause: `WatchSync.push` now also sends via `MessageClient.sendMessage` to every node
+  `NodeClient.connectedNodes` reports, a direct right-now RPC with no background daemon in the
+  loop, alongside the existing `putDataItem` call (kept for its eventual-consistency catch-up
+  value if the watch is briefly unreachable at push time). `ValueListenerService` listens on both
+  (`onDataChanged` and `onMessageReceived`, two intent-filters on the one manifest-registered
+  service) -- either landing is enough. Not yet confirmed whether `sendMessage` actually works
+  where `putDataItem` didn't on the GrapheneOS device that surfaced this; if a future session
+  reproduces this symptom and `sendMessage` *also* silently fails, that would point away from the
+  "background daemon privilege" theory and the two-transport approach would need its own retest
+  before trusting either one.
 - **XML comments can't contain `--` anywhere, including inside prose, not just as a delimiter.**
   Hit this twice while writing AndroidManifest.xml comments (`... has nothing to show -- see
   AGENTS.md` and `... sample -- must match ...`) -- both failed `processDebugMainManifest` with

@@ -26,9 +26,11 @@
         </activity>
 
         <!-- Manifest-registered Data Layer listener, scoped to this one path: the system can
-             deliver a change to this service without it needing to already be running, without
+             deliver an event to this service without it needing to already be running, without
              also waking it for unrelated Data Layer events (BIND_LISTENER's deprecated,
-             deliver-everything behavior; see AGENTS.md). -->
+             deliver-everything behavior; see AGENTS.md). Two intent-filters on the one service,
+             for two separate transports carrying the same logical update; see
+             ValueListenerService's own doc comment for why both exist. -->
         <service
             android:name=".sync.ValueListenerService"
             android:exported="true">
@@ -37,6 +39,13 @@
                 <!-- pathPrefix (not the stricter exact-match path), matching Google's own
                      Data Layer manifest-listener sample; must match Mqtt2WearContract.VALUE_PATH,
                      which XML can't reference directly. -->
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/mqtt2wear/value" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data
                     android:scheme="wear"
                     android:host="*"
