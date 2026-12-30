@@ -46,6 +46,7 @@ import org.mqtt2wear.mobile.alarm.AlarmScheduler
 import org.mqtt2wear.mobile.mqtt.MqttFetcher
 import org.mqtt2wear.mobile.settings.Mqtt2WearSettings
 import org.mqtt2wear.mobile.settings.SettingsRepository
+import org.mqtt2wear.mobile.sync.WatchSync
 
 @Composable
 fun SettingsScreen(repository: SettingsRepository) {
@@ -197,7 +198,12 @@ fun SettingsScreen(repository: SettingsRepository) {
                     testResult = null
                     testResult = try {
                         val value = withContext(Dispatchers.IO) { MqttFetcher.fetchOnce(toTest) }
-                        "Got \"$value${toTest.unitLabel}\""
+                        try {
+                            withContext(Dispatchers.IO) { WatchSync.push(context, toTest, value) }
+                            "Got \"$value${toTest.unitLabel}\" and pushed it to the watch"
+                        } catch (e: Exception) {
+                            "Got \"$value${toTest.unitLabel}\" from MQTT, but pushing to the watch failed: ${e.message}"
+                        }
                     } catch (e: Exception) {
                         "Failed: ${e.message}"
                     } finally {
@@ -207,7 +213,7 @@ fun SettingsScreen(repository: SettingsRepository) {
             },
             enabled = current.isConfigured && !testing,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (testing) "Testing..." else "Test connection now") }
+        ) { Text(if (testing) "Testing..." else "Test & push to watch now") }
 
         testResult?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }

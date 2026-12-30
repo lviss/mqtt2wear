@@ -61,7 +61,8 @@ debugging works well for the watch, since it won't show up for a regular USB ins
 2. Optionally set a JSON field path (e.g. `battery.percent`) if your topic's payload is a JSON
    object rather than a plain number/string, and a unit label (e.g. `%`) to show next to the
    value on the watch.
-3. Tap **Test connection now** to confirm it can read a value before relying on the schedule.
+3. Tap **Test & push to watch now** to confirm it can read a value *and* immediately push it to
+   the watch, rather than waiting for the schedule.
 4. Pick a poll interval and flip **Enabled** on, then **Save**.
 5. On Android 12+, if the app says it needs the exact-alarm permission, tap through to grant it -
    without it, poll timing degrades to "whenever Android feels like it" instead of the interval

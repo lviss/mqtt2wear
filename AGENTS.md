@@ -79,6 +79,14 @@ release, architecture, and sharp-edge notes that should travel with the code.
   `/home/ai/android-sdk-test` respectively -- none of these are set by default in this
   environment. GitHub Actions CI needs none of this (plain Ubuntu runners run the prebuilt AAPT2
   fine); don't add the override to `ci.yml`.
+- **The settings screen's test button pushes to the watch, not just the phone.** It originally
+  only called `MqttFetcher.fetchOnce` and showed the result in the UI -- a real user confusingly
+  saw "Test" succeed while the watch stayed on "Not synced yet", because nothing on that path
+  ever touched `WatchSync`. The watch only ever gets data from an actual `WatchSync.push` call,
+  which previously happened only from a completed `PollAlarmReceiver` cycle (i.e. only once
+  `enabled` is on and an alarm has actually fired) -- there's no other path. Keep this button
+  pushing on success; a "test" that doesn't reach the watch isn't actually testing the thing the
+  user cares about.
 - No instrumented tests or a real device/emulator pairing test exist yet -- verification so far
   is "all three modules compile and `assembleDebug` produces both APKs" (see above), not an
   end-to-end phone-to-watch sync on real or emulated hardware. A genuine Tailscale-reachability
