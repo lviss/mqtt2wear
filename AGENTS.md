@@ -50,10 +50,16 @@ release, architecture, and sharp-edge notes that should travel with the code.
   instead, which is what actually exposes the suspend-fun override point.
 - **`UPDATE_PERIOD_SECONDS` is 0** in the wear manifest's complication `<service>` -- the system
   should never poll this on a timer. Updates are event-driven:
-  `ValueListenerService` (manifest-registered via the `BIND_LISTENER` intent action, so the system
-  can deliver a Data Layer change without the service already running) caches the new value via
-  `ValueStore` and then calls `ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself,
-  right after a push lands.
+  `ValueListenerService` (manifest-registered via a `DATA_CHANGED` intent filter scoped to
+  `Mqtt2WearContract.VALUE_PATH` with a `<data>` tag, so the system can deliver a change without
+  the service already running) caches the new value via `ValueStore` and then calls
+  `ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself, right after a push lands.
+  Deliberately not the simpler `BIND_LISTENER` action: that one delivers every Data Layer event
+  regardless of path, and AGP's release-build lint (`WearableBindListener`, an error-severity
+  lint check bundled with Play Services) fails `assembleRelease` over it -- confirmed by hitting
+  exactly that failure. The `<data>` tag's `android:path` is a plain string literal there's no way
+  to share with the `Mqtt2WearContract.VALUE_PATH` Kotlin constant (XML can't reference it); if
+  that path ever changes, update both by hand.
 - **`:wear`'s `minSdk` is 30 (Wear OS 3+), `:mobile`'s is 26.** The target is a Pixel Watch 3
   (Wear OS 4/5, well above 30), and the complications-data-source-ktx artifact's suspend-friendly
   API already assumes Wear OS 3+; there was no reason to support older watches.
@@ -77,6 +83,39 @@ release, architecture, and sharp-edge notes that should travel with the code.
   is "all three modules compile and `assembleDebug` produces both APKs" (see above), not an
   end-to-end phone-to-watch sync on real or emulated hardware. A genuine Tailscale-reachability
   test also needs a real broker behind a real tailnet; nothing here simulates that.
+- **Release pipeline (`.github/workflows/release.yml`)**: a pushed `vX.Y.Z` tag publishes a
+  normal release; every push to an open PR publishes/replaces that PR's own pre-release, tagged
+  `pr-<number>` (not a single shared tag across all PRs -- each PR gets an independently
+  installable build, and multiple open PRs don't clobber each other). Both paths build the same
+  way and land in the same `gh release create`, differing only in `prerelease`/tag/title (see the
+  workflow's own "Resolve release metadata" step). A PR's pre-release is deleted when the PR
+  closes (merged or not) by the `cleanup-pr-release` job. Both apps' release APKs are copied into
+  `release-assets/` and renamed to `mqtt2wear-mobile-<suffix>.apk` / `mqtt2wear-wear-<suffix>.apk`
+  before upload -- that "mobile" vs. "wear" substring is the whole naming convention, and it
+  exists so Obtainium's per-app "APK filter regex" (set to `mobile` or `wear`) can tell the two
+  APKs in one release apart; see README.md's "Installing" section for the user-facing setup.
+- **Signing**: both app modules gate a `release` `signingConfig` (and override `debug`'s) on four
+  env vars (`ANDROID_DEBUG_KEYSTORE_PATH`/`_PASSWORD`, `ANDROID_DEBUG_KEY_ALIAS`/`_PASSWORD`),
+  exactly the `hasStableKeystore` pattern from the sibling `castoff-control` project -- copy
+  changes there verbatim rather than inventing a different gating mechanism. The workflow decodes
+  the keystore from a repo secret (`ANDROID_DEBUG_KEYSTORE_BASE64`) that does not exist in this
+  repo yet; until it's added, `assembleRelease` in CI just produces an unsigned APK (still fine
+  for `gh release create`, just can't be installed as an upgrade over a previous signed install).
+- **Known Obtainium caveat with reused PR tags**: Obtainium's GitHub source primarily keys "is
+  there an update" off the release tag/date, not the APK's own version or a content hash. Because
+  a PR's tag (`pr-<number>`) is deleted and recreated on every push rather than changing, a second
+  push to an already-tracked open PR is not guaranteed to show up as an available update in
+  Obtainium without a manual re-check/reinstall. This is a deliberate, accepted tradeoff (the same
+  one other projects publishing a rolling "latest test build" pre-release for Obtainium make), not
+  a bug to fix by making every push mint a brand new tag -- that would leave a growing pile of
+  stale per-push releases behind for every PR instead of one.
+- **PRs from a fork can't publish a release.** GitHub strips write permissions from
+  `GITHUB_TOKEN` on `pull_request`-triggered runs when the PR comes from a fork, regardless of
+  this workflow's own `permissions:` block -- `gh release create`/`delete` will fail with a
+  permissions error on such a PR. This is a solo-maintainer repo where that's not expected to come
+  up; if it ever does, the fix is switching the PR half of this workflow to
+  `pull_request_target` (with its own, different security considerations), not loosening
+  `permissions:` here.
 
 ## Maintaining this file
 

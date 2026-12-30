@@ -1,5 +1,7 @@
 # mqtt2wear
 
+[![Get the phone app on Obtainium](https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/lviss/mqtt2wear)
+
 Relay one MQTT topic to a Wear OS watch-face complication, without the watch needing to connect
 to anything itself.
 
@@ -24,17 +26,33 @@ than cosmetic.
 
 ## Installing
 
-Build it yourself - with [Android Studio](https://developer.android.com/studio) installed, open
-this project; or from a terminal with JDK 17 and the Android SDK installed:
+Pick one:
 
-```sh
-./gradlew :mobile:assembleDebug :wear:assembleDebug
-```
+- **Download from Obtainium** - Obtainium checks GitHub for updates and is free & open-source.
+  Add this repo as **two separate apps** in Obtainium, one per APK, since each release has both:
+  - Phone app: use the badge above, or add `https://github.com/lviss/mqtt2wear` and set
+    **"APK filter regex"** (in that app's Obtainium settings) to `mobile`.
+  - Watch app: same repo URL, but with the filter regex set to `wear`. Obtainium currently only
+    installs to the device it's running on, so install this on the *watch itself* (via its own
+    Play Store or sideloaded), not from the phone.
 
-APKs land at `mobile/build/outputs/apk/debug/mobile-debug.apk` and
-`wear/build/outputs/apk/debug/wear-debug.apk`. Install the phone one on your phone and the watch
-one on your watch (`adb install` over Wi-Fi debugging works well for the watch, since it won't
-show up for a regular USB install).
+  Turn on **"Include prereleases"** for either app if you want to track a specific pull request's
+  build instead of only tagged releases - see "Releases and pre-releases" below.
+- **Download a release** - see the [Releases page](https://github.com/lviss/mqtt2wear/releases)
+  for signed APKs attached to each tagged release (`mqtt2wear-mobile-vX.Y.Z.apk` and
+  `mqtt2wear-wear-vX.Y.Z.apk`) and to each open pull request's pre-release.
+- **Build it yourself** - with [Android Studio](https://developer.android.com/studio) installed,
+  open this project; or from a terminal with JDK 17 and the Android SDK installed:
+
+  ```sh
+  ./gradlew :mobile:assembleDebug :wear:assembleDebug
+  ```
+
+  APKs land at `mobile/build/outputs/apk/debug/mobile-debug.apk` and
+  `wear/build/outputs/apk/debug/wear-debug.apk`.
+
+Install the phone APK on your phone and the watch APK on your watch (`adb install` over Wi-Fi
+debugging works well for the watch, since it won't show up for a regular USB install).
 
 ## Setting it up
 
@@ -59,6 +77,15 @@ The phone connects, subscribes, and waits briefly for a message - it doesn't wai
 next time something happens to publish. Your broker needs to be holding the value as a **retained**
 message, so a fresh subscribe gets it immediately. If you're publishing it yourself, publish with
 the retain flag set.
+
+## Releases and pre-releases
+
+Every push to an open pull request builds both APKs and publishes them as that PR's own GitHub
+**pre-release**, tagged `pr-<number>` - handy for trying out a change before it's merged. Pushing
+a `vX.Y.Z` tag publishes a normal (non-prerelease) release instead. Both are built by
+[`.github/workflows/release.yml`](.github/workflows/release.yml); see [AGENTS.md](AGENTS.md) for
+how the two differ and a real caveat around Obtainium not always noticing a PR's pre-release was
+replaced.
 
 ## VPN
 

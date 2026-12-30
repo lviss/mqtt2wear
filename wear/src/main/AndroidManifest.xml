@@ -25,13 +25,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Manifest-registered Data Layer listener: the system can deliver a DataItem change
-             to this service without it needing to already be running. -->
+        <!-- Manifest-registered Data Layer listener, scoped to this one path: the system can
+             deliver a change to this service without it needing to already be running, without
+             also waking it for unrelated Data Layer events (BIND_LISTENER's deprecated,
+             deliver-everything behavior; see AGENTS.md). -->
         <service
             android:name=".sync.ValueListenerService"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.google.android.gms.wearable.BIND_LISTENER" />
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <!-- Must match Mqtt2WearContract.VALUE_PATH; XML can't reference that constant. -->
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:path="/mqtt2wear/value" />
             </intent-filter>
         </service>
 
