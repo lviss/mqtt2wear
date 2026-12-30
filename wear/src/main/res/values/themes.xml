@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Mqtt2WearWear" parent="android:Theme.DeviceDefault" />
+</resources>

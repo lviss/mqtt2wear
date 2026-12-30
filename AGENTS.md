@@ -1,0 +1,86 @@
+# Project agent memory
+
+This file is the project's committed home for project-intrinsic agent knowledge: build, test,
+release, architecture, and sharp-edge notes that should travel with the code.
+
+- Quick install/use steps are in [README.md](README.md); this file is the deeper "why" behind
+  the non-obvious decisions below it.
+- Three Gradle modules: `:common` (the Data Layer wire contract, `org.mqtt2wear.common`, shared
+  by both apps so a path/key typo on one side fails to compile rather than silently never
+  syncing), `:mobile` (`org.mqtt2wear.mobile`, does all the networking and scheduling), `:wear`
+  (`org.mqtt2wear.wear`, does nothing but cache a pushed value and render it as a complication).
+  No shared application id between the two apps -- Data Layer sync between a phone and its paired
+  watch doesn't require one, only matching path strings in `:common` and both devices actually
+  paired via the Wear OS companion app.
+- **Why AlarmManager instead of WorkManager**: `PeriodicWorkRequest` has a hard 15-minute floor,
+  which can't express this app's 1/5/10-minute options. `mobile/.../alarm/AlarmScheduler` uses
+  one-shot exact alarms (`setExactAndAllowWhileIdle`) and `PollAlarmReceiver` reschedules the next
+  one itself after each cycle finishes, rather than a single repeating alarm -- that way the
+  cadence is relative to when the last poll actually completed, not a fixed wall-clock grid a
+  slow/retried poll could drift from. On API 31+, an exact alarm needs the user to have granted
+  `SCHEDULE_EXACT_ALARM` (not automatic for an app outside the OS's exempt categories); the
+  settings screen surfaces a one-tap grant action, and `AlarmScheduler` falls back to an inexact
+  `setAndAllowWhileIdle` rather than silently never firing if it's not granted.
+- **Why Eclipse Paho's plain `mqttv3` client, not the Android-service wrapper or a reactive
+  client**: the whole poll cycle is connect → subscribe → wait for exactly one message → disconnect,
+  never a held-open connection, so there's no need for a library built around a long-lived
+  background `Service`. `MqttFetcher.fetchOnce` is synchronous (a `CountDownLatch` released from
+  `messageArrived`), which fits cleanly inside `PollAlarmReceiver`'s `goAsync()` window -- a few
+  seconds, well under its ~10s budget -- without a foreground service. TLS support is just
+  `SSLSocketFactory.getDefault()`; there's no custom CA / cert-pinning path.
+- **Your MQTT topic must publish retained.** `fetchOnce` subscribes and waits (default 10s
+  timeout) for the *next* message on the topic -- it does not special-case "retained" vs. "live"
+  delivery, it just relies on the broker handing back the retained value immediately on
+  subscribe, per normal MQTT semantics. A topic that only publishes on change, with nothing
+  retained, will time out on every poll unless something happens to publish during that window.
+- **A failed poll never touches the watch's cached value.** `PollAlarmReceiver.runPollCycle`
+  catches a fetch failure, logs it, and simply reschedules -- it does not push an "error" state to
+  the watch. The watch has no way to distinguish "phone hasn't tried in a while" from "phone tried
+  and failed" by design; `ValueComplicationService` only ever flags staleness (via
+  `updated_at_ms`/`interval_minutes` vs. now, at >3x the interval) in the complication's content
+  description, never in the short text itself, so the glanceable value never flickers to a blank
+  or error state over a single bad poll.
+- **`ComplicationDataSourceService` vs. `SuspendingComplicationDataSourceService`**: the plain
+  base class's `onComplicationRequest` is callback-style
+  (`(ComplicationRequest, ComplicationRequestListener)`), not a suspend fun -- extending it
+  directly with a `suspend fun onComplicationRequest(...)` override compiles as "overrides
+  nothing" and fails at the abstract-method-not-implemented check instead (caught by the build
+  verification below). `ValueComplicationService` extends
+  `androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService`
+  instead, which is what actually exposes the suspend-fun override point.
+- **`UPDATE_PERIOD_SECONDS` is 0** in the wear manifest's complication `<service>` -- the system
+  should never poll this on a timer. Updates are event-driven:
+  `ValueListenerService` (manifest-registered via the `BIND_LISTENER` intent action, so the system
+  can deliver a Data Layer change without the service already running) caches the new value via
+  `ValueStore` and then calls `ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself,
+  right after a push lands.
+- **`:wear`'s `minSdk` is 30 (Wear OS 3+), `:mobile`'s is 26.** The target is a Pixel Watch 3
+  (Wear OS 4/5, well above 30), and the complications-data-source-ktx artifact's suspend-friendly
+  API already assumes Wear OS 3+; there was no reason to support older watches.
+- **No settings UI on the watch at all, by design.** Host/port/topic/credentials/interval are
+  phone-only (`SettingsRepository`, DataStore-backed); the watch only ever receives the already-
+  resolved display value/unit/interval through the Data Layer (`Mqtt2WearContract`). Interval is
+  pushed alongside the value (not just kept phone-side) because `ValueComplicationService` needs
+  it to judge staleness.
+- **Building on NixOS (this sandbox, not GitHub Actions' Ubuntu runners)**: AAPT2's prebuilt
+  binary won't run under the standard dynamic linker (`nix.dev/permalink/stub-ld`). Pass
+  `-Pandroid.aapt2FromMavenOverride=/home/ai/android-sdk-test/aapt2-wrapper/aapt2` (a `steam-run`
+  FHS-shim wrapper already set up on this machine, the same one documented in the sibling
+  `castoff-android` project's AGENTS.md) to every local Gradle invocation that touches resources,
+  e.g. `./gradlew assembleDebug -Pandroid.aapt2FromMavenOverride=/home/ai/android-sdk-test/aapt2-wrapper/aapt2`.
+  Also needs `NIXPKGS_ALLOW_UNFREE=1` in the environment (steam-run's license) and a
+  `JAVA_HOME`/`ANDROID_HOME`/`ANDROID_SDK_ROOT` pointed at a working JDK 17 and
+  `/home/ai/android-sdk-test` respectively -- none of these are set by default in this
+  environment. GitHub Actions CI needs none of this (plain Ubuntu runners run the prebuilt AAPT2
+  fine); don't add the override to `ci.yml`.
+- No instrumented tests or a real device/emulator pairing test exist yet -- verification so far
+  is "all three modules compile and `assembleDebug` produces both APKs" (see above), not an
+  end-to-end phone-to-watch sync on real or emulated hardware. A genuine Tailscale-reachability
+  test also needs a real broker behind a real tailnet; nothing here simulates that.
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file or command instead.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve this bar for all agents and keep entries concise.

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">mqtt2wear</string>
+    <string name="complication_label">MQTT value</string>
+</resources>
