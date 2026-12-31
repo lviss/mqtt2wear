@@ -195,11 +195,57 @@ Rather than keep chasing that blind, `FetchValue` now polls the backend's status
 (`srv.LocalClient()`'s `Status(ctx)`, the same mechanism `tsnet.Up`'s own watcher loop observes)
 every 3s on a separate goroutine for the duration of the join, logging `BackendState`/`AuthURL`/
 `TailscaleIPs` via the same `log.Printf` sink -- ground truth independent of whichever internal
-goroutine may or may not be stuck. **Not yet run on a real device** -- this is purely additive
-(doesn't touch `srv.Up`'s own call or behavior) and the next real-device attempt is what should
-finally show whether the backend state is genuinely stuck on `NeedsLogin` the whole time, flips to
-something else, or produces a non-empty `AuthURL` (which would mean the auth key path itself
-isn't completing and an interactive login is genuinely being requested).
+goroutine may or may not be stuck. This polling stays in place permanently (cheap, and useful for
+any future join-side issue), but it was a secondary improvement: the actual root cause, found
+right after, made the "which goroutine is stuck" question moot.
+
+### Root cause, finally: `InterfaceProvider`'s `AltAddrs` used a custom `net.Addr` type that `netmon` can't actually read
+
+This reproduces on an x86_64 Wear OS *emulator* (no real hardware needed) given a temporary
+third `gomobile bind` target, `android/amd64`, added only to the local build for this diagnosis
+and reverted before committing -- the shipped build stays `android/arm64,android/arm` only, see
+the ABI-mismatch history below for why. Confirmed by temporarily swapping the 60s-join-timeout
+and status-poll entries above for the real story: **both fixes were real and stayed in**, but
+neither was the reason the join never completed.
+
+The actual bug was reachable without Android at all, which is what made it tractable: a tiny
+throwaway `main.go` (never committed -- built in a scratch `cmd/` dir under `gomobile/`, deleted
+after) called `mqtt2wear.FetchValue` directly on this Linux sandbox. With no `InterfaceProvider`
+registered, a deliberately-invalid auth key against the real public Tailscale coordination server
+failed in ~2 seconds with a crisp `invalid key: API key does not exist` -- proving tsnet itself
+handles a bad key correctly, and proving the hang was never about key validity. Registering a
+**plain-Go, zero-JNI** `InterfaceProvider` (same JSON contract `AndroidInterfaceProvider.kt`
+uses, just backed by `net.Interfaces()` directly) before that same call reproduced the *exact*
+real-device symptom byte-for-byte: `NeedsLogin` forever, empty `AuthURL`, no error, for the full
+timeout. That single substitution -- nothing Android-specific at all -- isolated the bug to the
+`InterfaceProvider`/`netmon` plumbing itself, not Android, not JNI, not SELinux, not the auth key.
+
+The logged `link state: interfaces.State{... v4=false v6=false}` was the concrete tell: every
+interface's address list came back empty (`ifs={eth0:[]}`) despite the JSON clearly carrying real
+addresses. Reading `tailscale.com/net/netmon/state.go`'s `InterfaceList.ForeachInterface` (what
+`netmon.GetState` uses to build that `v4`/`v6` summary) found why: it reads each interface's
+`Addrs()` through a **type switch with no default case** -- `case *net.IPNet: ...; case
+*net.IPAddr: ...` -- and silently drops anything else. `mqtt2wear.go`'s `parseInterfacesJSON` had
+invented its own `cidrAddr` type (a `net.IP` + prefix-length pair) to satisfy the `net.Addr`
+*interface*, specifically to avoid `*net.IPNet.String()` supposedly reporting the network address
+instead of the host address -- **that premise was wrong**: `*net.IPNet.String()` formats directly
+from whatever `.IP` is stored in it, not a re-masked value, so a `*net.IPNet` built with the real
+host IP round-trips exactly like the custom type intended to. Being a different concrete type
+than either case the type switch matches, every address `AltAddrs` carried was invisible to
+`ForeachInterface` regardless of platform -- `netmon.State` always computed zero usable
+addresses, `HaveV4`/`HaveV6` both false, and (not fully traced further, but consistent with every
+symptom) the backend appears to treat that as "no network" and never progresses the login flow
+tsnet.Up is waiting on, hence the silent hang with no error and no `AuthURL`.
+
+The fix is a one-line type change: build `&net.IPNet{IP: ip, Mask: net.CIDRMask(ones, bits)}`
+instead of the custom `cidrAddr`, using the exact `(ones, bits)` `ipNet.Mask.Size()` already gives
+(32/128 total bits, picked automatically for v4/v6 by `net.ParseCIDR`'s own parsing). Confirmed
+fixed on the same native-Linux harness: the identical invalid-key-plus-plain-Go-`InterfaceProvider`
+scenario that hung before now logs `v4=true` (real addresses recognized) and fails in ~2 seconds
+with the same crisp `invalid key: ...` error non-override runs always got. **Not yet re-confirmed
+on a real device** -- that harness proved the mechanism conclusively without needing one, but the
+real device's own first real end-to-end join (with a real, valid Headscale auth key this time) is
+still the first time this exact fix will run on real hardware.
 
 ### Building the Go side into the Gradle build
 

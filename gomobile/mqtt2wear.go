@@ -60,18 +60,6 @@ type jsonInterface struct {
 	Addrs []string `json:"addrs"`
 }
 
-// cidrAddr is a minimal net.Addr for one interface address, in the same
-// "host-ip/prefix-length" shape Go's real implementation returns (distinct
-// from *net.IPNet's own String(), which reports the network address, not
-// the host address).
-type cidrAddr struct {
-	ip   net.IP
-	bits int
-}
-
-func (a cidrAddr) Network() string { return "ip+net" }
-func (a cidrAddr) String() string  { return fmt.Sprintf("%s/%d", a.ip.String(), a.bits) }
-
 func parseInterfacesJSON(raw string) ([]netmon.Interface, error) {
 	var parsed []jsonInterface
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
@@ -85,8 +73,25 @@ func parseInterfacesJSON(raw string) ([]netmon.Interface, error) {
 			if err != nil {
 				continue
 			}
-			ones, _ := ipNet.Mask.Size()
-			altAddrs = append(altAddrs, cidrAddr{ip: ip, bits: ones})
+			// netmon's own ForeachInterface only recognizes *net.IPNet and
+			// *net.IPAddr via a type switch (no default case) when reading
+			// back an Interface's Addrs() -- a from-scratch net.Addr type
+			// (this code's own previous cidrAddr) satisfies the interface
+			// but matches neither concrete type, so every address was
+			// silently dropped there, every interface's prefix list came
+			// back empty, and netmon.State computed HaveV4/HaveV6 as false
+			// -- confirmed by reproducing this exact chain (empty prefix
+			// list -> v4=false v6=false in the logged link state -> the
+			// backend hanging in NeedsLogin forever with no AuthURL and no
+			// error, identical to the real device) with a plain-Go,
+			// non-Android InterfaceProvider on this same codebase. A real
+			// *net.IPNet is the fix: its String() formats from whatever IP
+			// is actually stored in it (here, the real host address
+			// net.ParseCIDR already separated out, not the masked network
+			// address), so it round-trips correctly and IS one of the two
+			// types ForeachInterface handles.
+			ones, bits := ipNet.Mask.Size()
+			altAddrs = append(altAddrs, &net.IPNet{IP: ip, Mask: net.CIDRMask(ones, bits)})
 		}
 		result = append(result, netmon.Interface{
 			// AltAddrs (set below) makes Interface.Addrs() return these
