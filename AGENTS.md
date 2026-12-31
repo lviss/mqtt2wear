@@ -110,6 +110,29 @@ short-lived connect/fetch/disconnect usage pattern) also tries netlink and would
 workaround. If a *different* netlink-related error shows up after this fix (not the exact
 `netlinkrib` one above), that's the next thing to look at.
 
+### `tailscale.com/logpolicy.LogsDir` panics on Android with no safe log-state location
+
+Past the netlink fix above, a real device got further and then hit an outright panic
+(`panic: no safe place found to store log state`, `SIGABRT`) inside
+`tailscale.com/logpolicy.LogsDir`, called from `ipnlocal.NewLocalBackend` during `tsnet.Server.Up`
+-- this is unconditional tsnet startup plumbing (persistent-log-ID storage for Tailscale's logging
+backend), not something `FetchValue`'s short-lived usage pattern can skip. Reading
+`logpolicy.go` (`go/pkg/mod/tailscale.com@<version>/logpolicy/logpolicy.go`) shows why every
+fallback it tries fails inside Android's app sandbox: `runtime.GOOS` is `"android"`, which the
+function's `switch` doesn't special-case (only `"windows"`/`"linux"`/`"js"` are), so it falls to
+the shared default path -- `paths.DefaultTailscaledStateFile()`'s directory (not writable; a
+system path), then `os.UserCacheDir()` (errors on Android -- no `$HOME`/`$XDG_CACHE_HOME` in this
+sandbox), then `os.Getwd()` (works, but `MkdirTemp`-under-cwd semantics aren't guaranteed
+writable either), then finally `os.MkdirTemp("", ...)`, and panics outright if even that fails.
+
+The fix: `LogsDir` checks one override *before* any of that, `os.Getenv("TS_LOGS_DIR")` -- it just
+needs `os.Stat` to succeed on an already-existing directory, nothing more. `FetchValue`
+(`gomobile/mqtt2wear.go`) sets `os.Setenv("TS_LOGS_DIR", stateDir)` right before constructing the
+`tsnet.Server`, reusing the same per-app-private `stateDir` the Kotlin side already creates
+(`TailscaleMqttFetcher.fetchOnce`'s `context.filesDir.resolve("tsnet").apply { mkdirs() }`) --
+no new directory, no new Kotlin-side plumbing, since that directory already exists and is
+writable by the time `FetchValue` runs.
+
 ### Building the Go side into the Gradle build
 
 `wear/build.gradle.kts` declares a `bindGomobileAar` `Exec` task that runs `gomobile bind

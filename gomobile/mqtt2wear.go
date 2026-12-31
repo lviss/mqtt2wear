@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -143,6 +144,18 @@ func FetchValue(
 	jsonField string,
 	timeoutSeconds int,
 ) (string, error) {
+	// tailscale.com/logpolicy.LogsDir walks a list of OS-specific fallback
+	// locations (systemd's STATE_DIRECTORY, /var/lib/tailscale,
+	// os.UserCacheDir(), cwd, a temp dir) and panics outright
+	// ("no safe place found to store log state") if none work -- confirmed on
+	// a real device none of them do inside Android's app sandbox. TS_LOGS_DIR
+	// is the one override LogsDir checks first; it just needs os.Stat to
+	// succeed on an existing directory, so stateDir (already created by the
+	// Android side) satisfies it with no extra plumbing.
+	if err := os.Setenv("TS_LOGS_DIR", stateDir); err != nil {
+		return "", fmt.Errorf("tailscale: setting TS_LOGS_DIR: %w", err)
+	}
+
 	srv := &tsnet.Server{
 		Dir:        stateDir,
 		Hostname:   hostname,
