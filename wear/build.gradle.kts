@@ -29,6 +29,12 @@ val bindGomobileAar = tasks.register<Exec>("bindGomobileAar") {
         "gomobile", "bind",
         "-target=android/arm64",
         "-androidapi", "30",
+        // Without this, every LOAD segment comes out 4KB-aligned (confirmed via readelf -l) --
+        // real Pixel Watch 3 hardware enforces 16KB memory pages and its dynamic linker can't
+        // map a 4KB-aligned library at all, surfacing as a plain
+        // `UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found` with nothing
+        // more specific, which is easy to mistake for a packaging problem instead of this.
+        "-ldflags=-extldflags=-Wl,-z,max-page-size=16384",
         "-o", gomobileAar.get().asFile.absolutePath,
         ".",
     )

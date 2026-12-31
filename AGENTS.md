@@ -79,6 +79,27 @@ they connect):
 inputs, the `.aar` as output) specifically so Gradle's up-to-date checking skips re-running this
 when the Go code hasn't changed -- it is not a fast step (~30-90s cold).
 
+**`gomobile bind`'s default output is only 4KB-page-aligned, which real Pixel Watch 3 hardware
+cannot load at all.** A real device test crashed on the very first "Test now" tap with
+`java.lang.UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found` -- despite the
+APK genuinely containing `lib/arm64-v8a/libgojni.so` (confirmed via `unzip -l`). Reproduced on a
+Wear OS *emulator* first, but the emulator (x86_64, 4KB pages) loaded the same build fine, which
+pointed straight at a 16KB-page mismatch rather than a packaging bug -- `readelf -l` on the
+extracted `.so` confirmed every `LOAD` segment's `Align` column read `0x1000` (4096), not `0x4000`
+(16384). Pixel Watch 3's hardware enforces 16KB memory pages (the same rollout Google's done on
+Pixel 8+ phones), and a dynamic linker on such a device cannot map a 4KB-aligned library at all --
+it just reports "not found," nothing more specific, which reads exactly like a packaging/path
+problem rather than an alignment one. The flag `bindGomobileAar` passes,
+`-ldflags=-extldflags=-Wl,-z,max-page-size=16384`, is the fix: it's forwarded through Go's
+external-linking step to the NDK's own `lld`, which is what actually lays out the final `.so`'s
+ELF segments for a `c-shared` buildmode -- NDK r27's own "16KB by default" behavior (if that's
+even accurate for other build systems) does not carry over automatically to Go's own linker
+invocation. Confirmed fixed by rebuilding and re-running `readelf -l` on the real packaged APK's
+`lib/arm64-v8a/libgojni.so`: every `LOAD` segment's `Align` now reads `0x4000`. If this class of
+bug ever resurfaces (a library present in the APK that still won't `dlopen`, works in an x86_64
+emulator but not on real arm64 hardware), check `readelf -l <the .so> | grep LOAD` before
+suspecting a packaging/Gradle issue.
+
 Needs on `PATH`/in the environment, for both local dev and CI (`.github/actions/setup-gomobile`
 handles this for CI): `go`, `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest`),
 and `ANDROID_NDK_HOME` pointed at an installed NDK (CI pins `ndk;27.3.13750724` via `sdkmanager`
@@ -97,6 +118,37 @@ end over the NDK's bundled Python interpreter's C extension modules (`_crypt`/`_
 patching failed; confirm by just running `clang --version` directly afterward. This needs doing
 once per NDK install, not per build. GitHub Actions' Ubuntu runners need none of this -- the
 prebuilt NDK binaries just run there.
+
+### Testing on a Wear OS emulator in this sandbox (no real hardware needed for most of this)
+
+A real Wear OS AVD works fine here and is how the 16KB-alignment bug above was actually found and
+fixed, without needing the captain to keep manually testing and reporting back failures. Setup,
+once: `system-images;android-35-ext15;android-wear;x86_64` is already installed under
+`/home/ai/android-sdk-test`; create an AVD with `avdmanager create avd -n wear_test -k
+"system-images;android-35-ext15;android-wear;x86_64" -d wearos_large_round`. Launch with the same
+`steam-run`-wrapped `emulator` pattern the sibling `castoff-android` project's AGENTS.md documents
+for its own phone AVD (`steam-run .../emulator/emulator -avd wear_test -no-window -no-audio
+-no-boot-anim`), then `adb-wrapped wait-for-device` + poll `getprop sys.boot_completed`.
+
+Three sharp edges specific to this, all hit for real:
+- **Must launch the emulator via the harness's own backgrounding** (this tool's
+  `run_in_background: true`), not `nohup ... & disown` inside a single Bash call -- the latter
+  gets killed the moment that Bash tool call returns, before the emulator finishes booting.
+- **The Wear OS emulator boots straight into the charging-dock UI**
+  (`ChargingActivity`/`com.google.android.wearable.sysui`), which steals foreground focus from
+  anything else, including an app started with `adb shell am start`. Run `adb shell dumpsys
+  battery unplug` first, then start the app -- `dumpsys window | grep mCurrentFocus` confirms
+  which one actually has focus before trusting anything about on-screen state.
+- **`adb pull`/`adb push` through this box's `steam-run`-wrapped `adb` silently fail into a
+  different, isolated `/tmp`** than this shell's own `/tmp` (steam-run's FHS sandbox gives it its
+  own private one) -- `adb pull x /tmp/foo` reports success but the file is unreachable from
+  here. Pull to a path under `/home/ai/` (or anywhere else outside `/tmp`) instead.
+
+`adb shell uiautomator dump` + `adb pull` + reading the resulting XML is a perfectly good way to
+inspect on-screen state headlessly (no real display needed); `adb shell input tap <x> <y>` /
+`input swipe` (compute coordinates from the dump's `bounds="[x1,y1][x2,y2]"` attributes) drives
+it. `adb shell input text` for RemoteInput specifically is still unverified either way -- the
+emulator wasn't used to chase that one; see the RemoteInput entry above.
 
 ### On-watch settings, with no companion app
 
