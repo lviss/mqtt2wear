@@ -11,6 +11,8 @@ import org.mqtt2wear.wear.PollInterval
 data class Settings(
     val enabled: Boolean = false,
     val authKey: String = "",
+    /** Empty uses Tailscale's own default coordination server; set for a self-hosted Headscale. */
+    val controlUrl: String = "",
     val host: String = "",
     val port: Int = 1883,
     val useTls: Boolean = false,

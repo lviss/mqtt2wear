@@ -51,8 +51,10 @@ they connect):
   Android app crashing/failing when sideloaded onto Wear OS devices, and separately by multiple
   real community reports that Wear OS ships without a working VPN manager/consent flow) plus a Go
   MQTT client (`eclipse/paho.mqtt.golang`), exposing exactly one function,
-  `FetchValue(stateDir, authKey, hostname, brokerHost, brokerPort, useTLS, topic, username,
-  password, jsonField, timeoutSeconds) (string, error)`. **The entire connect -> subscribe -> wait
+  `FetchValue(stateDir, authKey, controlURL, hostname, brokerHost, brokerPort, useTLS, topic,
+  username, password, jsonField, timeoutSeconds) (string, error)` -- `controlURL` is the
+  coordination server, empty for Tailscale's own default, set for a self-hosted Headscale
+  instance (`tsnet.Server.ControlURL`, documented directly on that field). **The entire connect -> subscribe -> wait
   -> disconnect cycle lives in this one Go function, not split across a Kotlin MQTT client driven
   by some bound "dial" primitive** -- `gomobile bind` can only expose a limited set of types
   across the Kotlin/Java boundary (basic types, strings, byte slices), with no way to hand a raw
@@ -116,6 +118,28 @@ Settings persist immediately on each field edit (no separate Save step) via Data
 cancel otherwise) -- every other field edit just writes to DataStore and lets the next scheduled
 alarm pick up the new value when it fires, avoiding a flurry of reschedules while someone is still
 typing through several fields.
+
+**The on-watch RemoteInput keyboard did not reliably finish and return a result in real-device
+testing** (confirmed on a Pixel Watch 3, driving it via `adb shell input text` to inject a long
+auth key): pressing the tiny keyboard's own send button returned to the picker screen
+(emoji/mic/keyboard) rather than finishing the whole remote-input activity and handing a result
+back to our `ActivityResultLauncher` -- nothing on our side ever saw a result, matching the
+observed "looks like it did nothing" symptom exactly. Not confirmed whether this is specific to
+`adb`-injected text (plausible: the tiny keyboard might only enable its own "done"/checkmark
+action via the normal IME-commit codepath, which synthetic `input text` key events may not
+trigger the same way genuine touch input does) or a broader issue with this RemoteInput flow on
+this Wear OS version -- if a future session gets a chance to test with genuine on-watch typing or
+a connected phone's keyboard, that would narrow it down further. Either way, `SetSettingsReceiver`
+(`settings/SetSettingsReceiver.kt`, an exported `BroadcastReceiver` for
+`org.mqtt2wear.wear.action.SET_SETTINGS`) exists as a working, adb-driven alternative that sets
+any subset of fields directly via DataStore, bypassing this UI path entirely -- see its own doc
+comment for the exact command. It is deliberately unauthenticated (no custom permission): nothing
+stops another app on the same watch from also sending it this broadcast and changing these
+settings, including the Tailscale auth key. Accepted as reasonable for a personal,
+single-user-controlled device; revisit (a signature-level permission, most likely) if that
+assumption ever stops holding. The RemoteInput UI itself stays in place regardless -- it may
+still work fine for actual human typing (voice, a connected phone's keyboard) even if the `adb`-
+driven repro above couldn't complete it; it's just no longer the *only* way in.
 
 ### Why AlarmManager instead of WorkManager
 

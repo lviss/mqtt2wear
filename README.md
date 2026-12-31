@@ -49,21 +49,37 @@ watch face, open mqtt2wear, and tap through each row:
 1. **Tailscale auth key** — generate one in your [Tailscale admin console](https://login.tailscale.com/admin/settings/keys).
    A reusable, non-expiring key is the least annoying choice for a device you won't want to
    re-authenticate by hand.
-2. **Broker host**, **port**, **topic** (plus username/password and TLS if your broker needs
+2. **Login server URL**, only if you run your own [Headscale](https://headscale.net/) instead of
+   Tailscale's own coordination server — leave it blank otherwise.
+3. **Broker host**, **port**, **topic** (plus username/password and TLS if your broker needs
    them).
-3. Optionally a **JSON field** path (e.g. `battery.percent`) if your topic's payload is a JSON
+4. Optionally a **JSON field** path (e.g. `battery.percent`) if your topic's payload is a JSON
    object rather than a plain number/string, and a **unit label** (e.g. `%`).
-4. Tap **Test now** to confirm the whole cycle — join tailnet, read the value, leave — works
+5. Tap **Test now** to confirm the whole cycle — join tailnet, read the value, leave — works
    before relying on the schedule.
-5. Pick a **poll interval** and flip **Enabled** on.
-6. If it says it needs the exact-alarm permission, tap through to grant it — without it, poll
+6. Pick a **poll interval** and flip **Enabled** on.
+7. If it says it needs the exact-alarm permission, tap through to grant it — without it, poll
    timing degrades to "whenever Android feels like it" instead of the interval you picked.
-7. Long-press the watch face, edit it, and add the **MQTT value** complication to a slot.
+8. Long-press the watch face, edit it, and add the **MQTT value** complication to a slot.
 
-Typing a long auth key or hostname on a watch keyboard is tedious — if your watch is paired to a
-phone, Wear OS's own remote-input flow offers your phone's keyboard as an input option
-automatically; that's a platform feature, unrelated to (and unaffected by) the sync issue this
-project hit and removed.
+Typing a long auth key or hostname on a watch keyboard is tedious. Tapping a settings row opens
+Wear OS's standard text-input picker (keyboard/voice/emoji), which should also offer your phone's
+keyboard as an input option if the watch is paired to one. In testing, that on-watch keyboard did
+not reliably finish and return what was typed (worth retrying if Google fixes it in a future Wear
+OS update) — the reliable fallback is configuring over adb instead:
+
+```sh
+adb shell am broadcast -a org.mqtt2wear.wear.action.SET_SETTINGS \
+  --es authKey "hskey-auth-..." \
+  --es controlUrl "https://headscale.example.com" \
+  --es host "mqtt.example.com" --ei port 1883 --es topic "tesla/battery" \
+  --ez enabled true --ei intervalMinutes 5
+```
+
+Only the fields you pass are changed; omit `controlUrl` entirely to leave it at Tailscale's
+default. See `SetSettingsReceiver`'s doc comment in the source for the full field list. This is
+intentionally unauthenticated (any app on the same watch could also send it) — a deliberate
+tradeoff for a personal, single-user device; see AGENTS.md if that stops being true for you.
 
 The complication shows nothing (`--`) until the first successful poll.
 

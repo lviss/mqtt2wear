@@ -21,6 +21,7 @@ object TailscaleMqttFetcher {
         return Mqtt2wear.fetchValue(
             stateDir,
             settings.authKey,
+            settings.controlUrl,
             TSNET_HOSTNAME,
             settings.host,
             settings.port.toLong(),

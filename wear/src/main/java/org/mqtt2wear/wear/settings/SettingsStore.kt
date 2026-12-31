@@ -18,6 +18,7 @@ class SettingsStore(private val context: Context) {
     private object Keys {
         val ENABLED = booleanPreferencesKey("enabled")
         val AUTH_KEY = stringPreferencesKey("auth_key")
+        val CONTROL_URL = stringPreferencesKey("control_url")
         val HOST = stringPreferencesKey("host")
         val PORT = intPreferencesKey("port")
         val USE_TLS = booleanPreferencesKey("use_tls")
@@ -34,6 +35,7 @@ class SettingsStore(private val context: Context) {
         Settings(
             enabled = prefs[Keys.ENABLED] ?: defaults.enabled,
             authKey = prefs[Keys.AUTH_KEY] ?: defaults.authKey,
+            controlUrl = prefs[Keys.CONTROL_URL] ?: defaults.controlUrl,
             host = prefs[Keys.HOST] ?: defaults.host,
             port = prefs[Keys.PORT] ?: defaults.port,
             useTls = prefs[Keys.USE_TLS] ?: defaults.useTls,
@@ -52,6 +54,7 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ENABLED] = settings.enabled
             prefs[Keys.AUTH_KEY] = settings.authKey
+            prefs[Keys.CONTROL_URL] = settings.controlUrl
             prefs[Keys.HOST] = settings.host
             prefs[Keys.PORT] = settings.port
             prefs[Keys.USE_TLS] = settings.useTls

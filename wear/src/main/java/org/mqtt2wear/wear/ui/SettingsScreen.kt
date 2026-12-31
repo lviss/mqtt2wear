@@ -61,6 +61,7 @@ fun SettingsScreen(store: SettingsStore) {
 
         val updated = when (field) {
             "authKey" -> current.copy(authKey = text)
+            "controlUrl" -> current.copy(controlUrl = text)
             "host" -> current.copy(host = text)
             "port" -> current.copy(port = text.toIntOrNull() ?: current.port)
             "topic" -> current.copy(topic = text)
@@ -132,6 +133,13 @@ fun SettingsScreen(store: SettingsStore) {
                 label = "Tailscale auth key",
                 value = if (current.authKey.isBlank()) "not set" else "••••••••",
                 onClick = { launchRemoteInput("authKey", "Tailscale auth key") },
+            )
+        }
+        item {
+            SettingChip(
+                label = "Login server URL (Headscale)",
+                value = current.controlUrl.ifBlank { "default (login.tailscale.com)" },
+                onClick = { launchRemoteInput("controlUrl", "Login server URL") },
             )
         }
         item {

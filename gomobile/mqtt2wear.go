@@ -32,9 +32,13 @@ import (
 // stateDir must be a writable, per-app-private directory that persists
 // across calls -- tsnet stores the node's identity/keys there so repeat
 // calls after the first don't need to re-authenticate, only reconnect.
+//
+// controlURL is the coordination server; empty uses Tailscale's own default
+// (login.tailscale.com) -- set it for a self-hosted Headscale instance.
 func FetchValue(
 	stateDir string,
 	authKey string,
+	controlURL string,
 	hostname string,
 	brokerHost string,
 	brokerPort int,
@@ -46,10 +50,11 @@ func FetchValue(
 	timeoutSeconds int,
 ) (string, error) {
 	srv := &tsnet.Server{
-		Dir:      stateDir,
-		Hostname: hostname,
-		AuthKey:  authKey,
-		Logf:     func(string, ...any) {}, // tsnet is chatty; nothing here is surfaced to Android logcat usefully
+		Dir:        stateDir,
+		Hostname:   hostname,
+		AuthKey:    authKey,
+		ControlURL: controlURL,
+		Logf:       func(string, ...any) {}, // tsnet is chatty; nothing here is surfaced to Android logcat usefully
 	}
 	defer srv.Close()
 

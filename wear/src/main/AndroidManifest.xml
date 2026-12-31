@@ -42,6 +42,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- adb-driven configuration; see SetSettingsReceiver's own doc comment and AGENTS.md
+             for why this exists alongside the on-watch RemoteInput settings UI. -->
+        <receiver
+            android:name=".settings.SetSettingsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.mqtt2wear.wear.action.SET_SETTINGS" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".complication.ValueComplicationService"
             android:exported="true"
