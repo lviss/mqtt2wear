@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -161,7 +162,19 @@ func FetchValue(
 		Hostname:   hostname,
 		AuthKey:    authKey,
 		ControlURL: controlURL,
-		Logf:       func(string, ...any) {}, // tsnet is chatty; nothing here is surfaced to Android logcat usefully
+		// tsnet.go's tsLogf only ever forwards to s.Logf (never to Go's
+		// default logger) -- a nil/no-op Logf silently discards every
+		// internal subsystem's log line: control client, netcheck, DERP,
+		// magicsock, wgengine. That is exactly the detail needed to tell
+		// "auth key rejected" from "control server unreachable" from
+		// "still registering, give it more time" apart when tsnet.Up times
+		// out, none of which is visible from the few s.logf (not s.Logf)
+		// call sites tsnet.go itself always logs regardless of this field
+		// (confirmed by reading tsnet.go -- see this file's own doc comment
+		// history). log.Printf reaches Android logcat the same way those
+		// always-on lines already do (both ultimately write to Go's stderr,
+		// which the app's logcat capture already shows under "GoLog").
+		Logf: log.Printf,
 	}
 	defer srv.Close()
 

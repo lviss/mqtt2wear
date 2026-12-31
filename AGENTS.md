@@ -150,11 +150,32 @@ faster since `stateDir` persists its identity.
 Fixed by giving `srv.Up` its own fixed, generous context (60s) separate from the
 caller-supplied `timeoutSeconds`, which continues to govern only the MQTT connect/subscribe/wait
 phase after the tailnet join succeeds -- not by raising `timeoutSeconds` itself, which would also
-(unnecessarily) make every MQTT-phase wait longer. **Not independently confirmed on a real device
-past this specific error** (the fix follows directly from reading `tsnet.go`'s own `Up`/`doInit`
-source, not from a confirmed-successful end-to-end run) -- if registration still doesn't complete
-within 60s, that points at something actually wrong (auth key invalid/expired for this Headscale
-instance, control URL unreachable, etc.), not merely "needs more time."
+(unnecessarily) make every MQTT-phase wait longer. **This did not fix it** -- a real device still
+timed out at `tsnet.Up`, confirming registration was genuinely stuck, not merely slow. See the
+next entry for the actual diagnostic gap this surfaced and the real fix.
+
+### `tsnet.Server.Logf` being a no-op silently discards every diagnostic that would explain a stuck `tsnet.Up`
+
+After the 60s budget above still timed out, there was no way to tell *why* -- auth key rejected,
+control server unreachable, DNS/TLS failure, or genuinely still mid-registration -- because
+`FetchValue` set `Logf: func(string, ...any) {}`. Reading `tsnet.go` shows this field is not
+cosmetic noise suppression: `doInit`'s `tsLogf` closure (`tsLogf := func(format string, a ...any)
+{ ...; if s.Logf == nil { return }; s.Logf(format, a...) }`) is the *only* sink for every internal
+subsystem's logging -- it's passed straight into `netmon.New`, `tsd.NewSystem`'s health tracker,
+and (transitively, via `ipnlocal.NewLocalBackend`) the control client, netcheck, DERP, magicsock
+and wgengine. A nil/no-op `Logf` means all of that -- the actual control-server HTTP response, an
+auth-key rejection reason, DNS/TLS errors, DERP connectivity -- is thrown away unconditionally,
+with no fallback to Go's default logger. (This is a *different* sink from the handful of
+startup/`NeedsLogin`/auth-URL messages already visible in logcat throughout this investigation --
+those go through a separate private `s.logf` helper that checks `s.logtail`/`s.UserLogf` and falls
+back to the global `log.Printf` on its own, which is why they showed up even with `Logf` muted.)
+
+Fixed by setting `Logf: log.Printf` instead -- the same sink the always-visible messages already
+fall back to, which this project's own earlier `panic`/logcat captures already confirm reaches
+Android logcat (tag `GoLog`) via Go's stderr. **Not yet confirmed what the resulting verbose
+output actually says** -- this change only restores visibility; the next real device test is
+what should finally reveal the actual root cause of the stuck registration, not assumed to fix it
+by itself.
 
 ### Building the Go side into the Gradle build
 
