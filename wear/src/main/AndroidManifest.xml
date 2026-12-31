@@ -68,7 +68,7 @@
                 android:value="0" />
             <meta-data
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
-                android:value="SHORT_TEXT" />
+                android:value="SHORT_TEXT,RANGED_VALUE" />
         </service>
 
     </application>

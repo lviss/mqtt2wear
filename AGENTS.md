@@ -495,6 +495,16 @@ state over a single bad cycle. `UPDATE_PERIOD_SECONDS` is 0 in the manifest; `Po
 calls `ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself right after each cycle, so
 the complication is event-driven, not polled by the system on a timer.
 
+`ValueComplicationService` supports both `SHORT_TEXT` and `RANGED_VALUE` (the system's
+ring/progress-bar complication style), declared via the manifest's `SUPPORTED_TYPES` meta-data --
+which type actually renders is the watch face's/user's choice when assigning the complication
+slot, not something this app controls. `RANGED_VALUE` hardcodes a plain 0-100 range (this app's
+original and still primary use case, a percentage) rather than trying to infer bounds for an
+arbitrary custom MQTT value; `onComplicationRequest` returns `null` for that type whenever the
+cached value doesn't parse as a `Float` (free-text custom values have no sensible position on a
+0-100 ring) or nothing has synced yet, rather than fabricating a 0% that would look like real
+data -- a watch face slot just keeps showing whatever it last had in that case.
+
 ### Known tradeoffs worth being upfront about
 
 - **APK size**: ~115MB (confirmed via a real local build) -- two full copies of the embedded Go
