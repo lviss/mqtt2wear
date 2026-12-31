@@ -70,6 +70,46 @@ they connect):
   (`gomobile/TailscaleMqttFetcher.kt`), a local result cache (`cache/ValueStore.kt`), and the
   complication (`complication/ValueComplicationService.kt`) that renders from that cache.
 
+### Android denies tsnet raw netlink access; the fix is a Go-to-Kotlin callback, not just Kotlin-to-Go
+
+A real device got past the ABI issues above only to fail with `tsnet.Up: tsnet: route ip+net:
+netlinkrib: permission denied`, matching `avc: denied { bind } ... tclass=netlink_route_socket`
+in logcat. This is a known, documented limitation affecting *any* app embedding tsnet (or
+anything else calling Go's `net.Interfaces()`) on Android: SELinux's `untrusted_app` domain
+denies regular app processes a `NETLINK_ROUTE` socket outright, which is what Go's interface/route
+enumeration relies on on Linux. Not specific to this app, and not fixable by any manifest
+permission -- there is no permission that grants this to a regular app.
+
+The fix mirrors Tailscale's own Android app (`tailscale-android/libtailscale/net.go`'s
+`getInterfaces`, calling back into a Java-side `GetInterfacesAsJson()`), which is the only
+confirmed-working pattern found: `tailscale.com/net/netmon.RegisterInterfaceGetter(func() ...)`
+lets the embedder replace tsnet's default netlink-based interface enumeration with its own. This
+needed the **first Go-to-Kotlin direction** of the gomobile binding in this project (everything
+before this was Kotlin calling Go) -- `gomobile/mqtt2wear.go`'s `InterfaceProvider` is a Go
+*interface* type with one method, `GetInterfaces() (string, error)`; gomobile generates a real
+Java/Kotlin `interface InterfaceProvider { String getInterfaces() throws Exception; }` for it
+(confirmed by inspecting the generated sources jar), and `AndroidInterfaceProvider.kt`
+(`wear/.../gomobile/`) implements it using `java.net.NetworkInterface` -- a standard, permitted
+Java API, since the restriction is specifically on raw netlink, not all interface enumeration.
+`TailscaleMqttFetcher.fetchOnce` calls `Mqtt2wear.registerInterfaceProvider(AndroidInterfaceProvider)`
+before every `fetchValue` call (cheap and idempotent -- it just replaces the same package-level
+Go hook each time, no reason to special-case "only register once").
+
+The JSON shape passed between them (`{"name","index","mtu","flags","addrs":[CIDR, ...]}`) is this
+project's own invention, not something tailscale.com defines -- keep the Go-side
+`parseInterfacesJSON` and Kotlin-side `AndroidInterfaceProvider.getInterfaces()` in sync by hand
+if either one changes. Each `netmon.Interface` is built with `AltAddrs` populated (never left
+`nil`) specifically so its `Addrs()` method returns those directly instead of falling through to
+the embedded `*net.Interface`'s own `Addrs()` -- which would hit netlink again for the per-
+interface address list, even if the top-level interface *list* came from the Kotlin callback.
+
+**Not yet confirmed whether this is the complete fix.** `RegisterInterfaceGetter` covers the
+one-shot interface/address enumeration `tsnet.Server.Up()` does at startup; it's untested whether
+`netmon`'s ongoing link-change-monitoring (if `tsnet` starts that regardless of this app's
+short-lived connect/fetch/disconnect usage pattern) also tries netlink and would need a separate
+workaround. If a *different* netlink-related error shows up after this fix (not the exact
+`netlinkrib` one above), that's the next thing to look at.
+
 ### Building the Go side into the Gradle build
 
 `wear/build.gradle.kts` declares a `bindGomobileAar` `Exec` task that runs `gomobile bind

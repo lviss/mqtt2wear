@@ -22,8 +22,98 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
+
+// InterfaceProvider lets the embedding Android app supply its own network
+// interface list, bypassing Go's default netlink-based enumeration --
+// confirmed on a real device that Android's SELinux policy denies regular
+// (untrusted_app) processes a NETLINK_ROUTE socket at all
+// (`tsnet.Up: tsnet: route ip+net: netlinkrib: permission denied`, matching
+// `avc: denied { bind } ... tclass=netlink_route_socket` in logcat). This is
+// a known, documented Android limitation for any app embedding tsnet, not
+// specific to this one; Tailscale's own Android app works around it the
+// same way (`tailscale-android/libtailscale/net.go`'s `getInterfaces`,
+// calling back into a Java-side `GetInterfacesAsJson()`), which is the
+// pattern this mirrors -- it's the only confirmed-working approach found.
+//
+// GetInterfaces must return a JSON array of objects:
+//
+//	{"name": string, "index": int, "mtu": int, "flags": int, "addrs": [string, ...]}
+//
+// where flags is a bitmask matching Go's net.Flags (Up=1, Broadcast=2,
+// Loopback=4, PointToPoint=8, Multicast=16) and each addrs entry is a plain
+// CIDR string (e.g. "192.168.1.5/24"), gathered via java.net.NetworkInterface
+// on the Kotlin side -- which Android does permit, unlike raw netlink.
+type InterfaceProvider interface {
+	GetInterfaces() (string, error)
+}
+
+type jsonInterface struct {
+	Name  string   `json:"name"`
+	Index int      `json:"index"`
+	MTU   int      `json:"mtu"`
+	Flags uint32   `json:"flags"`
+	Addrs []string `json:"addrs"`
+}
+
+// cidrAddr is a minimal net.Addr for one interface address, in the same
+// "host-ip/prefix-length" shape Go's real implementation returns (distinct
+// from *net.IPNet's own String(), which reports the network address, not
+// the host address).
+type cidrAddr struct {
+	ip   net.IP
+	bits int
+}
+
+func (a cidrAddr) Network() string { return "ip+net" }
+func (a cidrAddr) String() string  { return fmt.Sprintf("%s/%d", a.ip.String(), a.bits) }
+
+func parseInterfacesJSON(raw string) ([]netmon.Interface, error) {
+	var parsed []jsonInterface
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil, fmt.Errorf("parsing interfaces JSON: %w", err)
+	}
+	result := make([]netmon.Interface, 0, len(parsed))
+	for _, p := range parsed {
+		altAddrs := make([]net.Addr, 0, len(p.Addrs))
+		for _, cidr := range p.Addrs {
+			ip, ipNet, err := net.ParseCIDR(cidr)
+			if err != nil {
+				continue
+			}
+			ones, _ := ipNet.Mask.Size()
+			altAddrs = append(altAddrs, cidrAddr{ip: ip, bits: ones})
+		}
+		result = append(result, netmon.Interface{
+			// AltAddrs (set below) makes Interface.Addrs() return these
+			// directly instead of falling through to the embedded
+			// *net.Interface's own Addrs(), which would hit netlink again.
+			Interface: &net.Interface{
+				Index: p.Index,
+				MTU:   p.MTU,
+				Name:  p.Name,
+				Flags: net.Flags(p.Flags),
+			},
+			AltAddrs: altAddrs,
+		})
+	}
+	return result, nil
+}
+
+// RegisterInterfaceProvider wires an Android-supplied InterfaceProvider into
+// tsnet's network monitor. Must be called before FetchValue (safe to call
+// every time; it just replaces the same package-level hook).
+func RegisterInterfaceProvider(p InterfaceProvider) {
+	netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
+		raw, err := p.GetInterfaces()
+		if err != nil {
+			return nil, err
+		}
+		return parseInterfacesJSON(raw)
+	})
+}
 
 // FetchValue joins the tailnet, connects to the given MQTT broker through
 // that tailnet connection, subscribes to topic, waits for its retained
@@ -35,6 +125,10 @@ import (
 //
 // controlURL is the coordination server; empty uses Tailscale's own default
 // (login.tailscale.com) -- set it for a self-hosted Headscale instance.
+//
+// RegisterInterfaceProvider must have been called at least once before this
+// (see its own doc comment) -- without it, tsnet falls back to its default
+// netlink-based interface enumeration, which Android denies.
 func FetchValue(
 	stateDir string,
 	authKey string,

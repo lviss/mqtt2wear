@@ -18,6 +18,9 @@ object TailscaleMqttFetcher {
 
     fun fetchOnce(context: Context, settings: Settings, timeoutSeconds: Int = 20): String {
         val stateDir = context.filesDir.resolve("tsnet").apply { mkdirs() }.absolutePath
+        // Must happen before fetchValue -- see AndroidInterfaceProvider's doc comment for why
+        // tsnet can't enumerate interfaces itself on Android without this.
+        Mqtt2wear.registerInterfaceProvider(AndroidInterfaceProvider)
         return Mqtt2wear.fetchValue(
             stateDir,
             settings.authKey,
