@@ -153,6 +153,21 @@ assumption ever stops holding. The RemoteInput UI itself stays in place regardle
 still work fine for actual human typing (voice, a connected phone's keyboard) even if the `adb`-
 driven repro above couldn't complete it; it's just no longer the *only* way in.
 
+**`adb shell am broadcast -a <action>` with no explicit target silently does nothing for a
+custom action, with no error anywhere.** A real report of "ran the broadcast command, `result=0`,
+settings never changed" traced to exactly this: reproduced live on a Wear OS emulator (`wear_test`
+AVD, `system-images;android-35-ext15;android-wear;x86_64`) by sending the exact same command and
+watching `adb logcat` -- the broadcast gets enqueued and `am` reports `result=0` regardless of
+whether any receiver actually ran, because Android (API 26+) drops *implicit* broadcasts to
+manifest-declared receivers for any action that isn't on the OS's small built-in exemption list
+(`BOOT_COMPLETED` and a few others; a custom action like `org.mqtt2wear.wear.action.SET_SETTINGS`
+is never on it). Adding `-p org.mqtt2wear.wear` (or a fully explicit `-n
+org.mqtt2wear.wear/.settings.SetSettingsReceiver`) to the command fixes it immediately, confirmed
+via `uiautomator dump` showing the setting change land with no app restart needed. Both
+`README.md` and `SetSettingsReceiver`'s own doc comment carry the corrected command with `-p`
+included -- if this regresses (someone "simplifies" the example back to just `-a`), it will look
+identical to working (`result=0`, no error) while silently doing nothing again.
+
 ### Why AlarmManager instead of WorkManager
 
 `PeriodicWorkRequest` has a hard 15-minute floor, which can't express this app's 1/5/10-minute

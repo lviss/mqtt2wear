@@ -69,7 +69,7 @@ not reliably finish and return what was typed (worth retrying if Google fixes it
 OS update) — the reliable fallback is configuring over adb instead:
 
 ```sh
-adb shell am broadcast -a org.mqtt2wear.wear.action.SET_SETTINGS \
+adb shell am broadcast -a org.mqtt2wear.wear.action.SET_SETTINGS -p org.mqtt2wear.wear \
   --es authKey "hskey-auth-..." \
   --es controlUrl "https://headscale.example.com" \
   --es host "mqtt.example.com" --ei port 1883 --es topic "tesla/battery" \

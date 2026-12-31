@@ -16,7 +16,7 @@ import org.mqtt2wear.wear.alarm.AlarmScheduler
  * actually present in the intent's extras are changed; everything else is left as-is, so this can
  * be used for one field at a time or all of them at once.
  *
- * adb shell am broadcast -a org.mqtt2wear.wear.action.SET_SETTINGS \
+ * adb shell am broadcast -a org.mqtt2wear.wear.action.SET_SETTINGS -p org.mqtt2wear.wear \
  *   --es authKey "hskey-auth-..." --es controlUrl "https://headscale.example.com" \
  *   --es host "mqtt.example.com" --ei port 1883 --es topic "tesla/battery" \
  *   --ez enabled true --ei intervalMinutes 5
