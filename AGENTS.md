@@ -80,10 +80,12 @@ inputs, the `.aar` as output) specifically so Gradle's up-to-date checking skips
 when the Go code hasn't changed -- it is not a fast step (~30-90s cold).
 
 **The real fix for a real device's `UnsatisfiedLinkError: dlopen failed: library "libgojni.so"
-not found` was `ndk { abiFilters += "arm64-v8a" }` in `defaultConfig` (above) -- not the 16KB
-page-alignment theory this entry originally (and wrongly) concluded with.** Worth keeping the
-full trail, because the wrong theory was genuinely plausible and cost real time before the actual
-cause turned up:
+not found` was building `libgojni.so` for *both* `android/arm64` and `android/arm` in
+`bindGomobileAar` -- not the 16KB page-alignment theory this entry originally concluded with, and
+not the arm64-v8a-only `abiFilters` restriction it was *then* corrected to. Both earlier
+conclusions were wrong, not just incomplete.** Worth keeping the full trail -- each wrong theory
+was genuinely plausible given the evidence available at the time, and each one's disproof is what
+actually pointed at the next step:
 
 1. A real device crashed on every "Test now" tap with that exact error, despite the APK
    genuinely containing `lib/arm64-v8a/libgojni.so` (confirmed via `unzip -l`).
@@ -103,19 +105,28 @@ cause turned up:
    `bindGomobileAar` only ever built a 64-bit `libgojni.so` (`-target=android/arm64`) -- a 32-bit
    process has no matching library to load at all. "Not found" was completely accurate, not a red
    herring; the mistake was assuming the device's *chip* being 64-bit meant the *process* was too.
-4. Confirmed via directly inspecting the built APK's `lib/` directory after adding the
-   `abiFilters` restriction: `armeabi-v7a`/`x86`/`x86_64` native-library directories are now
-   entirely absent (not just ours -- the small transitive ones like
-   `androidx.graphics.path`/`datastore_shared_counter` too), leaving the installer's ABI-selection
-   logic (which scans the APK's own `lib/<abi>/` directories, not a separate manifest
-   declaration) no 32-bit option to default to.
+4. Next conclusion, also wrong: restricting `ndk.abiFilters` to `arm64-v8a` only (stripping every
+   32-bit native library, ours and the small transitive ones, out of the APK) on the theory that
+   the device merely *defaulted to* 32-bit for memory efficiency while still supporting 64-bit.
+   `adb install` of that arm64-v8a-only build failed outright with
+   `INSTALL_FAILED_NO_MATCHING_ABIS` -- not "installed and still crashed," genuinely rejected at
+   install time. That is a materially stronger, different signal than `primaryCpuAbi`: this
+   specific device's *build* declares no 64-bit ABI as available at all (regardless of what the
+   underlying silicon could theoretically run), so there was never a 64-bit option to default
+   away from.
+5. The actual fix: build both `android/arm64` and `android/arm` and ship both `.so`s, letting the
+   installer pick whichever ABI the device's build actually declares. Confirmed by inspecting the
+   built APK's `lib/` directory: both `arm64-v8a/libgojni.so` and `armeabi-v7a/libgojni.so` are
+   present (~115MB APK total -- two full copies of the same large Go binary, one per ABI; see the
+   "Known tradeoffs" APK-size entry below).
 
-The `-ldflags=-extldflags=-Wl,-z,max-page-size=16384` flag was left in place regardless (harmless,
-and still correct insurance for some other future device that genuinely does enforce 16KB pages)
--- but it was not, and should not be remembered as, the fix for *this* bug. If "crashes on real
-hardware, loads fine in an x86_64 emulator" ever shows up again: check `pm dump <pkg> | grep
-primaryCpuAbi` on the real device before reaching for ELF-alignment tools again -- it's a much
-cheaper check and was the actual answer here.
+The `-ldflags=-extldflags=-Wl,-z,max-page-size=16384` flag from step 2 was left in place
+regardless (harmless, still correct insurance for some other future device that genuinely does
+enforce 16KB pages) -- but it was never the fix for *this* bug, and neither was restricting to
+one ABI. If "crashes/fails to install on real hardware, works in an x86_64 emulator" ever shows
+up again: `adb shell pm dump <pkg> | grep primaryCpuAbi` and actually trying an ABI-restricted
+build's install result (not just its crash behavior) are both far cheaper checks than reaching
+for ELF-alignment tools, and are what actually answered this.
 
 Needs on `PATH`/in the environment, for both local dev and CI (`.github/actions/setup-gomobile`
 handles this for CI): `go`, `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest`),
@@ -286,10 +297,12 @@ the complication is event-driven, not polled by the system on a timer.
 
 ### Known tradeoffs worth being upfront about
 
-- **APK size**: ~65-75MB (confirmed via a real local build), overwhelmingly the embedded Go
-  runtime plus `tsnet`'s dependency tree (`wireguard-go`, gVisor's userspace network stack). This
-  is the real cost of removing the phone and its own, separately-installed Tailscale app from the
-  picture; not something trimmed away without losing the point of embedding `tsnet` at all.
+- **APK size**: ~115MB (confirmed via a real local build) -- two full copies of the embedded Go
+  runtime plus `tsnet`'s dependency tree (`wireguard-go`, gVisor's userspace network stack), one
+  per ABI (`arm64-v8a` and `armeabi-v7a`; see the ABI-filtering history below for why both are
+  needed and an arm64-only build is not an option). This is the real cost of removing the phone
+  and its own, separately-installed Tailscale app from the picture; not something trimmed away
+  without losing the point of embedding `tsnet` at all.
 - **First-ever setup requires a real Tailscale auth key**, generated by hand in the Tailscale
   admin console -- there is no interactive browser-based login flow wired up (deliberately: that
   would be painful to drive on a watch screen, and a pre-generated reusable auth key is the

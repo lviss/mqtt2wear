@@ -27,13 +27,15 @@ val bindGomobileAar = tasks.register<Exec>("bindGomobileAar") {
     workingDir = gomobileDir.asFile
     commandLine(
         "gomobile", "bind",
-        "-target=android/arm64",
+        // Both ABIs: a real Pixel Watch 3 unit's build declares itself armeabi-v7a-only --
+        // `adb install` of an arm64-v8a-only APK failed outright with
+        // INSTALL_FAILED_NO_MATCHING_ABIS, not merely "ran as 32-bit despite 64-bit hardware" as
+        // AGENTS.md's trail up to that point had concluded. See AGENTS.md for the full,
+        // deliberately-not-rewritten history of getting this wrong twice before landing here.
+        "-target=android/arm64,android/arm",
         "-androidapi", "30",
-        // Without this, every LOAD segment comes out 4KB-aligned (confirmed via readelf -l) --
-        // real Pixel Watch 3 hardware enforces 16KB memory pages and its dynamic linker can't
-        // map a 4KB-aligned library at all, surfacing as a plain
-        // `UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found` with nothing
-        // more specific, which is easy to mistake for a packaging problem instead of this.
+        // Harmless insurance for some future 16KB-page-enforcing device; confirmed NOT the fix
+        // for the armeabi-v7a issue above (see AGENTS.md) but doesn't hurt to keep.
         "-ldflags=-extldflags=-Wl,-z,max-page-size=16384",
         "-o", gomobileAar.get().asFile.absolutePath,
         ".",
@@ -92,24 +94,15 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-
-        // arm64-v8a only. A real device crashed on every "Test now" tap with
-        // UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found, despite the APK
-        // genuinely containing lib/arm64-v8a/libgojni.so -- `pm dump` on the device showed
-        // `primaryCpuAbi=armeabi-v7a`: Wear OS runs many apps' processes 32-bit by default for
-        // memory efficiency, even on 64-bit-capable hardware, and the bindGomobileAar task only
-        // ever builds a 64-bit libgojni.so (gomobile bind -target=android/arm64). A 32-bit
-        // process has no matching library to load at all -- "not found" was accurate, not a red
-        // herring. Restricting to arm64-v8a here removes every 32-bit native library from the
-        // APK (ours and small transitive ones like androidx.graphics.path), leaving the
-        // installer no 32-bit option to default to, so it has to pick arm64-v8a as primary --
-        // confirmed via `pm dump`'s primaryCpuAbi after this change. The alternative (also
-        // cross-compiling libgojni.so for android/arm) was rejected: it would roughly double an
-        // already-large (~65-75MB) APK for a 32-bit copy of the same huge Go binary, just to
-        // satisfy an ABI preference this is a cleaner way to override outright.
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
+        // No abiFilters restriction: a real Pixel Watch 3 unit's build declares itself
+        // armeabi-v7a-only (`pm dump`'s primaryCpuAbi, and `adb install` of an arm64-v8a-only
+        // APK failed outright with INSTALL_FAILED_NO_MATCHING_ABIS) despite 64-bit-capable
+        // silicon -- not just "runs 32-bit by default," genuinely has no 64-bit userspace
+        // available at all on that unit's build. bindGomobileAar builds both android/arm64 and
+        // android/arm for exactly this reason; restricting ABIs here would make the APK
+        // uninstallable on that device again. See AGENTS.md for the full history -- this was
+        // gotten wrong twice (first blamed on 16KB page alignment, then blamed on arm64-v8a
+        // merely being de-prioritized rather than absent) before landing here.
     }
 
     buildTypes {
