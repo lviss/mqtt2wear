@@ -165,12 +165,24 @@ func FetchValue(
 	}
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSeconds)*time.Second)
-	defer cancel()
-
-	if _, err := srv.Up(ctx); err != nil {
+	// Joining the tailnet gets its own, more generous budget than
+	// timeoutSeconds: tsnet's own comment on Up (tsnet.go) notes that even
+	// with an AuthKey the backend briefly reports NeedsLogin while the
+	// control-server round trip is still in flight, and on a fresh node
+	// (first run, empty stateDir) that round trip -- new node key, DERP
+	// handshake, auth-key registration with the control server -- measurably
+	// takes longer than a caller-supplied MQTT timeout like the UI's 20s
+	// default is meant to cover. A node that already joined once reconnects
+	// far faster on later calls (stateDir persists the node identity), so
+	// this budget mostly only matters the first time.
+	upCtx, upCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer upCancel()
+	if _, err := srv.Up(upCtx); err != nil {
 		return "", fmt.Errorf("tailscale: %w", err)
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSeconds)*time.Second)
+	defer cancel()
 
 	scheme := "tcp"
 	if useTLS {

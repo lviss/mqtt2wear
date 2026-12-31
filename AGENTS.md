@@ -133,6 +133,29 @@ needs `os.Stat` to succeed on an already-existing directory, nothing more. `Fetc
 no new directory, no new Kotlin-side plumbing, since that directory already exists and is
 writable by the time `FetchValue` runs.
 
+### Joining the tailnet needs its own, longer-than-`timeoutSeconds` budget
+
+Past the two fixes above, a real device's first-ever registration against the self-hosted
+Headscale instance logged `LocalBackend state is NeedsLogin; running StartLoginInteractive...`
+and then, ~20s later (the UI/poll caller's default `timeoutSeconds`), `tsnet.Up: context deadline
+exceeded` -- with no `AuthURL` ever logged by tsnet's own `printAuthURLLoop` in between (that loop
+logs the interactive-login URL only when `StatusWithoutPeers().AuthURL != ""`; its absence here
+means the auth key itself was never rejected into needing a human to click a link). `tsnet.go`'s
+own `Up` has a comment acknowledging exactly this: "even when using an AuthKey we briefly see
+\[NeedsLogin\] states. It would be nice to fix." -- a fresh node's first registration (new node
+key, control-server round trip, DERP handshake) genuinely can take longer than a UI-facing
+default like 20s, especially over a watch's radio; a node that already joined once reconnects far
+faster since `stateDir` persists its identity.
+
+Fixed by giving `srv.Up` its own fixed, generous context (60s) separate from the
+caller-supplied `timeoutSeconds`, which continues to govern only the MQTT connect/subscribe/wait
+phase after the tailnet join succeeds -- not by raising `timeoutSeconds` itself, which would also
+(unnecessarily) make every MQTT-phase wait longer. **Not independently confirmed on a real device
+past this specific error** (the fix follows directly from reading `tsnet.go`'s own `Up`/`doInit`
+source, not from a confirmed-successful end-to-end run) -- if registration still doesn't complete
+within 60s, that points at something actually wrong (auth key invalid/expired for this Headscale
+instance, control URL unreachable, etc.), not merely "needs more time."
+
 ### Building the Go side into the Gradle build
 
 `wear/build.gradle.kts` declares a `bindGomobileAar` `Exec` task that runs `gomobile bind
