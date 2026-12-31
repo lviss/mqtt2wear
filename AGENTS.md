@@ -384,11 +384,34 @@ by, the Data Layer issue above). The artifact `androidx.wear:wear-input` (not `w
 which doesn't exist at that coordinate -- confirmed against Google's Maven group index) provides
 `RemoteInputIntentHelper`.
 
-Settings persist immediately on each field edit (no separate Save step) via DataStore; only the
-**Enabled** toggle's own handler touches `AlarmScheduler` (schedule on enabling + configured,
-cancel otherwise) -- every other field edit just writes to DataStore and lets the next scheduled
-alarm pick up the new value when it fires, avoiding a flurry of reschedules while someone is still
-typing through several fields.
+Settings persist immediately on each field edit (no separate Save step) via DataStore, through a
+single `saveSettings` helper (`SettingsScreen.kt`) every mutation site calls, which re-derives and
+applies the desired `AlarmScheduler` state (`scheduleNext` if enabled-and-configured, `cancel`
+otherwise) from the just-saved settings every time. This used to be "only the Enabled toggle's own
+handler touches `AlarmScheduler`; every other field edit just writes to DataStore and lets the
+next scheduled alarm pick up the new value" -- a deliberate choice to avoid a flurry of
+reschedules while someone is still typing through several fields, but it has a real failure mode:
+if "Enabled" gets toggled on *before* the rest of the fields are filled in, that handler sees
+`isConfigured == false` and calls `cancel()`; once configuration later becomes valid, nothing ever
+calls `scheduleNext` again, since nothing but the Enabled toggle ever did. A real user hit exactly
+this -- "Test now" worked, "Enabled" was on, but the complication never updated because no alarm
+was ever actually scheduled. `SetSettingsReceiver` (below) already had the correct
+save-then-resync-every-time pattern; this brought the on-watch UI path in line with it rather than
+inventing a new one. The "avoid a flurry of reschedules" concern turned out not to matter in
+practice: each reschedule just sets a fresh one-shot alarm for "now" (`FLAG_UPDATE_CURRENT`
+replaces whatever was pending), so saving several fields back-to-back is a few redundant
+`scheduleNext` calls, not a few redundant actual network fetches.
+
+The "Grant exact-alarm permission" banner had a matching staleness bug: `exactAlarmGranted` was a
+`remember { mutableStateOf(...) }` read once at first composition, but granting the permission
+happens in a separate system Settings activity (`ACTION_REQUEST_SCHEDULE_EXACT_ALARM`) this screen
+never gets a direct callback from -- the banner kept telling the user to grant it even right after
+they had. Fixed with a `DisposableEffect` + `LifecycleEventObserver` that re-reads
+`AlarmScheduler.canScheduleExactAlarms` on `ON_RESUME`, since returning from that Settings
+activity resumes this screen's lifecycle. Not having this permission does not, on its own, stop
+the background poll from ever firing -- `AlarmScheduler.scheduleNext` already falls back to
+`setAndAllowWhileIdle` (inexact timing) rather than failing outright -- so this banner bug was
+cosmetic, not the cause of the alarm never firing.
 
 **`SettingsScreen` must observe `store.settings` live (`collectAsState`), not read it once.** It
 originally did `var settings by remember { mutableStateOf<Settings?>(null) }` plus

@@ -1,6 +1,7 @@
 package org.mqtt2wear.wear.ui
 
 import android.app.RemoteInput
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
@@ -9,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,14 +19,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import androidx.wear.input.RemoteInputIntentHelper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,6 +39,25 @@ import org.mqtt2wear.wear.alarm.AlarmScheduler
 import org.mqtt2wear.wear.gomobile.TailscaleMqttFetcher
 import org.mqtt2wear.wear.settings.Settings
 import org.mqtt2wear.wear.settings.SettingsStore
+
+/**
+ * Single save path for every settings mutation: AlarmScheduler.scheduleNext/cancel was
+ * previously only called from the "Enabled" chip's own onClick, so saving any other field
+ * (auth key, host, topic, ...) never re-synced the alarm. If "Enabled" had been toggled on
+ * before configuration was complete, [AlarmScheduler.cancel] ran once and nothing ever rearmed
+ * it afterward -- the background poll silently never fired again even once configuration became
+ * valid. Every save now re-derives the desired alarm state from the saved settings instead.
+ */
+private fun CoroutineScope.saveSettings(context: Context, store: SettingsStore, updated: Settings) {
+    launch {
+        store.update(updated)
+        if (updated.enabled && updated.isConfigured) {
+            AlarmScheduler.scheduleNext(context, 0)
+        } else {
+            AlarmScheduler.cancel(context)
+        }
+    }
+}
 
 private const val REMOTE_INPUT_KEY = "mqtt2wear_field"
 
@@ -51,6 +76,21 @@ fun SettingsScreen(store: SettingsStore) {
     var testResult by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     var pendingField by remember { mutableStateOf<String?>(null) }
+
+    // canScheduleExactAlarms is otherwise only read once, at first composition -- granting the
+    // permission happens in a separate system Settings activity this screen never gets a direct
+    // callback from, so without this the banner keeps telling the user to grant it even after
+    // they just did.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAlarmGranted = AlarmScheduler.canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val remoteInputLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -74,7 +114,7 @@ fun SettingsScreen(store: SettingsStore) {
             "unitLabel" -> snapshot.copy(unitLabel = text)
             else -> snapshot
         }
-        scope.launch { store.update(updated) }
+        scope.saveSettings(context, store, updated)
     }
 
     fun launchRemoteInput(field: String, label: String) {
@@ -113,17 +153,7 @@ fun SettingsScreen(store: SettingsStore) {
             SettingChip(
                 label = "Enabled",
                 value = if (current.enabled) "on" else "off",
-                onClick = {
-                    val updated = current.copy(enabled = !current.enabled)
-                    scope.launch {
-                        store.update(updated)
-                        if (updated.enabled && updated.isConfigured) {
-                            AlarmScheduler.scheduleNext(context, 0)
-                        } else {
-                            AlarmScheduler.cancel(context)
-                        }
-                    }
-                },
+                onClick = { scope.saveSettings(context, store, current.copy(enabled = !current.enabled)) },
             )
         }
 
@@ -159,9 +189,7 @@ fun SettingsScreen(store: SettingsStore) {
             SettingChip(
                 label = "Use TLS",
                 value = if (current.useTls) "on" else "off",
-                onClick = {
-                    scope.launch { store.update(current.copy(useTls = !current.useTls)) }
-                },
+                onClick = { scope.saveSettings(context, store, current.copy(useTls = !current.useTls)) },
             )
         }
         item {
@@ -207,7 +235,7 @@ fun SettingsScreen(store: SettingsStore) {
                     val next = PollInterval.entries
                         .map { it.minutes }
                         .let { it[(it.indexOf(current.intervalMinutes) + 1).mod(it.size)] }
-                    scope.launch { store.update(current.copy(intervalMinutes = next)) }
+                    scope.saveSettings(context, store, current.copy(intervalMinutes = next))
                 },
             )
         }
