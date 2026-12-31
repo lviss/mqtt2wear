@@ -13,7 +13,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.mqtt2wear.wear.PollInterval
 import org.mqtt2wear.wear.cache.ValueStore
-import org.mqtt2wear.wear.complication.ValueComplicationService
+import org.mqtt2wear.wear.complication.PercentValueComplicationService
+import org.mqtt2wear.wear.complication.TextValueComplicationService
 import org.mqtt2wear.wear.gomobile.TailscaleMqttFetcher
 import org.mqtt2wear.wear.settings.SettingsStore
 
@@ -65,10 +66,15 @@ class PollAlarmReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Poll failed, keeping last known value", e)
                     valueStore.saveError(e.message ?: e.toString())
                 }
-                ComplicationDataSourceUpdateRequester.create(
-                    context = context,
-                    complicationDataSourceComponent = ComponentName(context, ValueComplicationService::class.java),
-                ).requestUpdateAll()
+                // Both data sources read from the same ValueStore, so nudge both regardless of
+                // which one (if either) is actually assigned to a watch face slot right now --
+                // requestUpdateAll on a data source nobody has assigned is a harmless no-op.
+                for (service in listOf(TextValueComplicationService::class.java, PercentValueComplicationService::class.java)) {
+                    ComplicationDataSourceUpdateRequester.create(
+                        context = context,
+                        complicationDataSourceComponent = ComponentName(context, service),
+                    ).requestUpdateAll()
+                }
             } finally {
                 wakeLock.release()
                 AlarmScheduler.scheduleNext(context, PollInterval.fromMinutes(settings.intervalMinutes).millis)

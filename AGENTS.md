@@ -68,7 +68,8 @@ they connect):
   poll cycle (`alarm/`, the same self-rescheduling-one-shot-alarm pattern this project has always
   used, now firing entirely on-watch), a thin Kotlin wrapper around the Go binding
   (`gomobile/TailscaleMqttFetcher.kt`), a local result cache (`cache/ValueStore.kt`), and the
-  complication (`complication/ValueComplicationService.kt`) that renders from that cache.
+  two complications (`complication/`, one `SHORT_TEXT` and one `RANGED_VALUE` -- see below) that
+  render from that cache.
 
 ### Android denies tsnet raw netlink access; the fix is a Go-to-Kotlin callback, not just Kotlin-to-Go
 
@@ -489,21 +490,34 @@ reliability issues ever surface specifically on first-run/fresh-install, look he
 
 `cache/ValueStore.kt` keeps the last successful value/unit plus the most recent error message (if
 any) -- a failed poll does not clear the last-known-good value, it just records the failure
-message alongside it, and `ValueComplicationService` surfaces that failure in the complication's
-content description (not the glanceable short text itself) rather than ever showing a blank/error
-state over a single bad cycle. `UPDATE_PERIOD_SECONDS` is 0 in the manifest; `PollAlarmReceiver`
-calls `ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself right after each cycle, so
-the complication is event-driven, not polled by the system on a timer.
+message alongside it, and both complication services (`ComplicationRendering.description`)
+surface that failure in the complication's content description (not the glanceable short
+text/ring itself) rather than ever showing a blank/error state over a single bad cycle.
+`UPDATE_PERIOD_SECONDS` is 0 in the manifest; `PollAlarmReceiver` calls
+`ComplicationDataSourceUpdateRequester.requestUpdateAll()` itself right after each cycle, so the
+complications are event-driven, not polled by the system on a timer.
 
-`ValueComplicationService` supports both `SHORT_TEXT` and `RANGED_VALUE` (the system's
-ring/progress-bar complication style), declared via the manifest's `SUPPORTED_TYPES` meta-data --
-which type actually renders is the watch face's/user's choice when assigning the complication
-slot, not something this app controls. `RANGED_VALUE` hardcodes a plain 0-100 range (this app's
-original and still primary use case, a percentage) rather than trying to infer bounds for an
-arbitrary custom MQTT value; `onComplicationRequest` returns `null` for that type whenever the
-cached value doesn't parse as a `Float` (free-text custom values have no sensible position on a
-0-100 ring) or nothing has synced yet, rather than fabricating a 0% that would look like real
-data -- a watch face slot just keeps showing whatever it last had in that case.
+Two separate complication data sources, not one service supporting both complication types:
+`TextValueComplicationService` (`SHORT_TEXT`) and `PercentValueComplicationService`
+(`RANGED_VALUE`, the system's ring/progress-bar style), each its own manifest `<service>` with
+its own `SUPPORTED_TYPES` meta-data and label (`complication_label_text`/
+`complication_label_percent`). A watch face's complication slot has a fixed rendering style baked
+in by the watch face itself (confirmed from a real user's report: slots show their ring/text
+preview *before* a provider is even picked, and there is no "choose a style" step) -- each slot's
+own provider picker only lists data sources that support the type that slot wants. One combined
+service supporting both types would have shown up identically-named in both a text slot's and a
+ring slot's picker with no way to tell which rendering was being chosen; two differently-labeled
+services make that unambiguous. Shared rendering logic (`display`/`description`) lives in
+`ComplicationRendering.kt`; `PollAlarmReceiver` requests an update for both services after every
+poll regardless of which one (if either) is actually assigned to a slot right now --
+`requestUpdateAll()` on an unassigned data source is a harmless no-op.
+
+`PercentValueComplicationService` hardcodes a plain 0-100 range (this app's original and still
+primary use case, a percentage) rather than trying to infer bounds for an arbitrary custom MQTT
+value; `onComplicationRequest` returns `null` whenever the cached value doesn't parse as a `Float`
+(a free-text custom value has no sensible position on a 0-100 ring) or nothing has synced yet,
+rather than fabricating a 0% that would look like real data -- the slot just keeps showing
+whatever it last had in that case.
 
 ### Known tradeoffs worth being upfront about
 
@@ -543,7 +557,7 @@ data -- a watch face slot just keeps showing whatever it last had in that case.
   `onComplicationRequest(ComplicationRequest, ComplicationRequestListener)`, not a suspend fun --
   extending it directly with a `suspend fun onComplicationRequest(...)` override compiles as
   "overrides nothing" and fails at the abstract-method-not-implemented check instead.
-  `ValueComplicationService` extends `SuspendingComplicationDataSourceService` instead, which is
+  Both complication services extend `SuspendingComplicationDataSourceService` instead, which is
   what actually exposes the suspend-fun override point.
 - `Tasks.await(...)` (Play Services' blocking helper) asserts it is never called on the main
   thread and throws `IllegalStateException` if it is -- a real bug here (since fixed/since

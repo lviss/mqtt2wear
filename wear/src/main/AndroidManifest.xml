@@ -52,11 +52,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- Two separate data sources (not one supporting both types) so a watch face's
+             complication picker lists them distinctly and the user can tell which rendering
+             they're choosing; see ComplicationRendering.kt's doc comment. -->
         <service
-            android:name=".complication.ValueComplicationService"
+            android:name=".complication.TextValueComplicationService"
             android:exported="true"
             android:icon="@android:drawable/ic_dialog_info"
-            android:label="@string/complication_label"
+            android:label="@string/complication_label_text"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
             <intent-filter>
                 <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
@@ -68,7 +71,24 @@
                 android:value="0" />
             <meta-data
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
-                android:value="SHORT_TEXT,RANGED_VALUE" />
+                android:value="SHORT_TEXT" />
+        </service>
+
+        <service
+            android:name=".complication.PercentValueComplicationService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_dialog_info"
+            android:label="@string/complication_label_percent"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="0" />
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="RANGED_VALUE" />
         </service>
 
     </application>
