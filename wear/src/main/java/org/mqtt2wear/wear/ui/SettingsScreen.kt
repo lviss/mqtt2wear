@@ -1,5 +1,6 @@
 package org.mqtt2wear.wear.ui
 
+import android.app.RemoteInput
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
@@ -8,7 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.app.RemoteInput
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -41,8 +41,11 @@ fun SettingsScreen(store: SettingsStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var settings by remember { mutableStateOf<Settings?>(null) }
-    LaunchedEffect(Unit) { settings = store.current() }
+    // The single source of truth, not a one-shot snapshot: DataStore is written from more than
+    // just this screen's own UI actions now (SetSettingsReceiver, an adb-driven alternative to
+    // RemoteInput -- see AGENTS.md), and a one-shot `LaunchedEffect(Unit) { ... }` read here
+    // would never notice a write from anywhere else once this screen had already composed.
+    val current by store.settings.collectAsState(initial = Settings())
 
     var exactAlarmGranted by remember { mutableStateOf(AlarmScheduler.canScheduleExactAlarms(context)) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -56,22 +59,21 @@ fun SettingsScreen(store: SettingsStore) {
             ?.getCharSequence(REMOTE_INPUT_KEY)?.toString()
         val field = pendingField
         pendingField = null
-        val current = settings
-        if (text == null || field == null || current == null) return@rememberLauncherForActivityResult
+        if (text == null || field == null) return@rememberLauncherForActivityResult
 
+        val snapshot = current
         val updated = when (field) {
-            "authKey" -> current.copy(authKey = text)
-            "controlUrl" -> current.copy(controlUrl = text)
-            "host" -> current.copy(host = text)
-            "port" -> current.copy(port = text.toIntOrNull() ?: current.port)
-            "topic" -> current.copy(topic = text)
-            "username" -> current.copy(username = text)
-            "password" -> current.copy(password = text)
-            "jsonField" -> current.copy(jsonField = text)
-            "unitLabel" -> current.copy(unitLabel = text)
-            else -> current
+            "authKey" -> snapshot.copy(authKey = text)
+            "controlUrl" -> snapshot.copy(controlUrl = text)
+            "host" -> snapshot.copy(host = text)
+            "port" -> snapshot.copy(port = text.toIntOrNull() ?: snapshot.port)
+            "topic" -> snapshot.copy(topic = text)
+            "username" -> snapshot.copy(username = text)
+            "password" -> snapshot.copy(password = text)
+            "jsonField" -> snapshot.copy(jsonField = text)
+            "unitLabel" -> snapshot.copy(unitLabel = text)
+            else -> snapshot
         }
-        settings = updated
         scope.launch { store.update(updated) }
     }
 
@@ -84,8 +86,6 @@ fun SettingsScreen(store: SettingsStore) {
         )
         remoteInputLauncher.launch(intent)
     }
-
-    val current = settings ?: return
 
     ScalingLazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         item {
@@ -115,7 +115,6 @@ fun SettingsScreen(store: SettingsStore) {
                 value = if (current.enabled) "on" else "off",
                 onClick = {
                     val updated = current.copy(enabled = !current.enabled)
-                    settings = updated
                     scope.launch {
                         store.update(updated)
                         if (updated.enabled && updated.isConfigured) {
@@ -161,9 +160,7 @@ fun SettingsScreen(store: SettingsStore) {
                 label = "Use TLS",
                 value = if (current.useTls) "on" else "off",
                 onClick = {
-                    val updated = current.copy(useTls = !current.useTls)
-                    settings = updated
-                    scope.launch { store.update(updated) }
+                    scope.launch { store.update(current.copy(useTls = !current.useTls)) }
                 },
             )
         }
@@ -210,9 +207,7 @@ fun SettingsScreen(store: SettingsStore) {
                     val next = PollInterval.entries
                         .map { it.minutes }
                         .let { it[(it.indexOf(current.intervalMinutes) + 1).mod(it.size)] }
-                    val updated = current.copy(intervalMinutes = next)
-                    settings = updated
-                    scope.launch { store.update(updated) }
+                    scope.launch { store.update(current.copy(intervalMinutes = next)) }
                 },
             )
         }

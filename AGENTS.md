@@ -119,6 +119,18 @@ cancel otherwise) -- every other field edit just writes to DataStore and lets th
 alarm pick up the new value when it fires, avoiding a flurry of reschedules while someone is still
 typing through several fields.
 
+**`SettingsScreen` must observe `store.settings` live (`collectAsState`), not read it once.** It
+originally did `var settings by remember { mutableStateOf<Settings?>(null) }` plus
+`LaunchedEffect(Unit) { settings = store.current() }` -- a one-shot snapshot at first
+composition. That looked fine until `SetSettingsReceiver` (below) started writing to the same
+DataStore from outside this screen: a real test sent the broadcast, it wrote successfully, and
+the already-open screen never noticed, since nothing was telling Compose to re-read. Fixed by
+making `store.settings.collectAsState(initial = Settings())` the single source of truth for
+`current`, with every mutation site just calling `store.update(...)` and trusting the collected
+Flow to reflect it back, rather than also reassigning a separate local var. If a future change
+to this screen ever reintroduces a local copy of settings that only syncs from DataStore once,
+this exact bug comes back.
+
 **The on-watch RemoteInput keyboard did not reliably finish and return a result in real-device
 testing** (confirmed on a Pixel Watch 3, driving it via `adb shell input text` to inject a long
 auth key): pressing the tiny keyboard's own send button returned to the picker screen
