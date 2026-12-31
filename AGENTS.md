@@ -172,10 +172,34 @@ back to the global `log.Printf` on its own, which is why they showed up even wit
 
 Fixed by setting `Logf: log.Printf` instead -- the same sink the always-visible messages already
 fall back to, which this project's own earlier `panic`/logcat captures already confirm reaches
-Android logcat (tag `GoLog`) via Go's stderr. **Not yet confirmed what the resulting verbose
-output actually says** -- this change only restores visibility; the next real device test is
-what should finally reveal the actual root cause of the stuck registration, not assumed to fix it
-by itself.
+Android logcat (tag `GoLog`) via Go's stderr.
+
+That restored *some* visibility (`StartLoginInteractiveAs(""): url=false`, `control:
+client.Login(10)`) but not enough: a real device then sat completely silent on the `GoLog` tag
+for ~50s between `client.Login(10)` and the eventual `context deadline exceeded` -- confirmed via
+a truly unfiltered `adb logcat --pid=<pid>` capture (no content grep), ruling out the log being
+there but filtered out of what got pasted. That silence is itself surprising: reading
+`control/controlclient/auto.go`'s `authRoutine`, its very first action after `Login()` wakes it
+(cancelling its wait via `cancelAuthCtxLocked`) is an *unconditional*, pre-network log line
+(`c.logf("[v1] authRoutine: loggedIn=%v; wantLoggedIn=%v", ...)`), and nothing in this project,
+in `tsnet`, or in `controlclient` wraps/filters `opts.Logf` before handing it to `Auto` -- it's
+used as the literal `c.logf` function value. The one place a `[vN]`-prefix convention *is*
+filtered (`logtail.Logger.Write`'s `parseAndRemoveLogLevel`, gated by `SetVerbosityLevel`,
+default 0) is a dead end here: a real device's own capture included a `[v2]`-containing line from
+the WireGuard engine (`wg: [v2] Routine: receive incoming ReceiveIPv4 - stopped`) passing through
+untouched, which rules out that mechanism intercepting this sink at all. So the evidence points at
+the `authRoutine` goroutine itself being stalled *before* its first log statement -- most likely
+blocked acquiring `Auto`'s own mutex -- rather than any logging gap.
+
+Rather than keep chasing that blind, `FetchValue` now polls the backend's status directly
+(`srv.LocalClient()`'s `Status(ctx)`, the same mechanism `tsnet.Up`'s own watcher loop observes)
+every 3s on a separate goroutine for the duration of the join, logging `BackendState`/`AuthURL`/
+`TailscaleIPs` via the same `log.Printf` sink -- ground truth independent of whichever internal
+goroutine may or may not be stuck. **Not yet run on a real device** -- this is purely additive
+(doesn't touch `srv.Up`'s own call or behavior) and the next real-device attempt is what should
+finally show whether the backend state is genuinely stuck on `NeedsLogin` the whole time, flips to
+something else, or produces a non-empty `AuthURL` (which would mean the auth key path itself
+isn't completing and an interactive login is genuinely being requested).
 
 ### Building the Go side into the Gradle build
 

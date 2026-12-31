@@ -190,7 +190,44 @@ func FetchValue(
 	// this budget mostly only matters the first time.
 	upCtx, upCancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer upCancel()
-	if _, err := srv.Up(upCtx); err != nil {
+
+	// A real device's attempt at this join sat completely silent for ~50s
+	// between "control: client.Login(10)" and the eventual deadline-exceeded
+	// error -- no further tsnet-internal log line at all, not even the
+	// authRoutine's own unconditional first log statement (which runs before
+	// any network I/O). Rather than trust that tsnet's internal logging will
+	// surface whatever is actually happening, poll the backend's own status
+	// directly (the same mechanism srv.Up itself watches) and log it
+	// ourselves -- ground truth independent of whether some internal logf
+	// plumbing has a gap we haven't found.
+	pollCtx, pollCancel := context.WithCancel(upCtx)
+	go func() {
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		lc, err := srv.LocalClient()
+		if err != nil {
+			log.Printf("mqtt2wear: status-poll: LocalClient unavailable: %v", err)
+			return
+		}
+		for {
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-ticker.C:
+				st, err := lc.Status(pollCtx)
+				if err != nil {
+					log.Printf("mqtt2wear: status-poll: %v", err)
+					continue
+				}
+				log.Printf("mqtt2wear: status-poll: state=%v authURL=%q ips=%v",
+					st.BackendState, st.AuthURL, st.TailscaleIPs)
+			}
+		}
+	}()
+
+	_, err := srv.Up(upCtx)
+	pollCancel()
+	if err != nil {
 		return "", fmt.Errorf("tailscale: %w", err)
 	}
 
