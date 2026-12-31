@@ -79,26 +79,43 @@ they connect):
 inputs, the `.aar` as output) specifically so Gradle's up-to-date checking skips re-running this
 when the Go code hasn't changed -- it is not a fast step (~30-90s cold).
 
-**`gomobile bind`'s default output is only 4KB-page-aligned, which real Pixel Watch 3 hardware
-cannot load at all.** A real device test crashed on the very first "Test now" tap with
-`java.lang.UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found` -- despite the
-APK genuinely containing `lib/arm64-v8a/libgojni.so` (confirmed via `unzip -l`). Reproduced on a
-Wear OS *emulator* first, but the emulator (x86_64, 4KB pages) loaded the same build fine, which
-pointed straight at a 16KB-page mismatch rather than a packaging bug -- `readelf -l` on the
-extracted `.so` confirmed every `LOAD` segment's `Align` column read `0x1000` (4096), not `0x4000`
-(16384). Pixel Watch 3's hardware enforces 16KB memory pages (the same rollout Google's done on
-Pixel 8+ phones), and a dynamic linker on such a device cannot map a 4KB-aligned library at all --
-it just reports "not found," nothing more specific, which reads exactly like a packaging/path
-problem rather than an alignment one. The flag `bindGomobileAar` passes,
-`-ldflags=-extldflags=-Wl,-z,max-page-size=16384`, is the fix: it's forwarded through Go's
-external-linking step to the NDK's own `lld`, which is what actually lays out the final `.so`'s
-ELF segments for a `c-shared` buildmode -- NDK r27's own "16KB by default" behavior (if that's
-even accurate for other build systems) does not carry over automatically to Go's own linker
-invocation. Confirmed fixed by rebuilding and re-running `readelf -l` on the real packaged APK's
-`lib/arm64-v8a/libgojni.so`: every `LOAD` segment's `Align` now reads `0x4000`. If this class of
-bug ever resurfaces (a library present in the APK that still won't `dlopen`, works in an x86_64
-emulator but not on real arm64 hardware), check `readelf -l <the .so> | grep LOAD` before
-suspecting a packaging/Gradle issue.
+**The real fix for a real device's `UnsatisfiedLinkError: dlopen failed: library "libgojni.so"
+not found` was `ndk { abiFilters += "arm64-v8a" }` in `defaultConfig` (above) -- not the 16KB
+page-alignment theory this entry originally (and wrongly) concluded with.** Worth keeping the
+full trail, because the wrong theory was genuinely plausible and cost real time before the actual
+cause turned up:
+
+1. A real device crashed on every "Test now" tap with that exact error, despite the APK
+   genuinely containing `lib/arm64-v8a/libgojni.so` (confirmed via `unzip -l`).
+2. Reproduced on a Wear OS *x86_64 emulator* first -- but that same build loaded fine there,
+   which (wrongly) pointed at a 16KB-memory-page mismatch (`readelf -l` on the extracted `.so`
+   showed every `LOAD` segment's `Align` at `0x1000`/4096, not `0x4000`/16384; Pixel-family
+   devices have been rolling out 16KB-page enforcement). Passing
+   `-ldflags=-extldflags=-Wl,-z,max-page-size=16384` to `gomobile bind` did produce a genuinely
+   16KB-aligned `.so` (re-verified with `readelf -l` and separately with `zipalign -c -P 16`, both
+   clean) -- **and the exact same crash still happened on the real device.** That result is what
+   actually disproved the theory; it wasn't a case of "the fix didn't fully work," the diagnosis
+   itself was wrong.
+3. The real cause: `adb shell getconf PAGE_SIZE` on the actual device returned `4096` (not 16KB
+   at all -- the entire premise was never true for this hardware), and `adb shell pm dump
+   org.mqtt2wear.wear | grep primaryCpuAbi` returned `armeabi-v7a`. Wear OS runs many apps'
+   processes 32-bit by default for memory efficiency, even on 64-bit-capable hardware, and
+   `bindGomobileAar` only ever built a 64-bit `libgojni.so` (`-target=android/arm64`) -- a 32-bit
+   process has no matching library to load at all. "Not found" was completely accurate, not a red
+   herring; the mistake was assuming the device's *chip* being 64-bit meant the *process* was too.
+4. Confirmed via directly inspecting the built APK's `lib/` directory after adding the
+   `abiFilters` restriction: `armeabi-v7a`/`x86`/`x86_64` native-library directories are now
+   entirely absent (not just ours -- the small transitive ones like
+   `androidx.graphics.path`/`datastore_shared_counter` too), leaving the installer's ABI-selection
+   logic (which scans the APK's own `lib/<abi>/` directories, not a separate manifest
+   declaration) no 32-bit option to default to.
+
+The `-ldflags=-extldflags=-Wl,-z,max-page-size=16384` flag was left in place regardless (harmless,
+and still correct insurance for some other future device that genuinely does enforce 16KB pages)
+-- but it was not, and should not be remembered as, the fix for *this* bug. If "crashes on real
+hardware, loads fine in an x86_64 emulator" ever shows up again: check `pm dump <pkg> | grep
+primaryCpuAbi` on the real device before reaching for ELF-alignment tools again -- it's a much
+cheaper check and was the actual answer here.
 
 Needs on `PATH`/in the environment, for both local dev and CI (`.github/actions/setup-gomobile`
 handles this for CI): `go`, `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest`),
@@ -149,6 +166,20 @@ inspect on-screen state headlessly (no real display needed); `adb shell input ta
 `input swipe` (compute coordinates from the dump's `bounds="[x1,y1][x2,y2]"` attributes) drives
 it. `adb shell input text` for RemoteInput specifically is still unverified either way -- the
 emulator wasn't used to chase that one; see the RemoteInput entry above.
+
+**There is no arm64 Wear OS emulator option in this sandbox, at all** -- confirmed by actually
+trying, not assumed. A real `system-images;android-35-ext15;android-wear;arm64-v8a` image
+installs fine and an AVD can be created from it, but the emulator binary here refuses to even
+start it: `FATAL: Avd's CPU Architecture 'arm64' is not supported by the QEMU2 emulator on x86_64
+host` -- no software/TCG cross-arch fallback is available (consistent with the sibling
+`castoff-android` project's own note that this sandbox has no `aarch64-linux` builder or QEMU
+user-mode emulation configured). This means the x86_64 Wear emulator is genuinely incapable of
+reproducing anything that depends on running as actual arm64/aarch64 code -- which is exactly the
+armeabi-v7a-vs-arm64-v8a ABI bug above, and was a real factor in chasing the wrong 16KB-page
+theory first (the x86_64 emulator "passing" was never going to mean anything for an arm64-ABI-
+specific bug, and this is the concrete reason why). For that whole category of bug, a real device
+(or real logs/`pm dump` output from one) is the only way forward from this sandbox -- don't spend
+time trying to work around the missing arm64 emulator further, it was a genuine dead end.
 
 ### On-watch settings, with no companion app
 

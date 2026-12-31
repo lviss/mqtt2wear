@@ -92,6 +92,24 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+
+        // arm64-v8a only. A real device crashed on every "Test now" tap with
+        // UnsatisfiedLinkError: dlopen failed: library "libgojni.so" not found, despite the APK
+        // genuinely containing lib/arm64-v8a/libgojni.so -- `pm dump` on the device showed
+        // `primaryCpuAbi=armeabi-v7a`: Wear OS runs many apps' processes 32-bit by default for
+        // memory efficiency, even on 64-bit-capable hardware, and the bindGomobileAar task only
+        // ever builds a 64-bit libgojni.so (gomobile bind -target=android/arm64). A 32-bit
+        // process has no matching library to load at all -- "not found" was accurate, not a red
+        // herring. Restricting to arm64-v8a here removes every 32-bit native library from the
+        // APK (ours and small transitive ones like androidx.graphics.path), leaving the
+        // installer no 32-bit option to default to, so it has to pick arm64-v8a as primary --
+        // confirmed via `pm dump`'s primaryCpuAbi after this change. The alternative (also
+        // cross-compiling libgojni.so for android/arm) was rejected: it would roughly double an
+        // already-large (~65-75MB) APK for a 32-bit copy of the same huge Go binary, just to
+        // satisfy an ABI preference this is a cleaner way to override outright.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
