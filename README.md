@@ -1,6 +1,4 @@
-# mqtt2wear
-
-[![Get it on Obtainium](https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/lviss/mqtt2wear)
+# MQTT data to Pixel Watch over Tailscale
 
 Show one MQTT topic's value as a Wear OS watch-face complication — nothing else involved. No
 phone app, no pairing, no background sync of any kind between devices. The watch joins your
@@ -9,6 +7,11 @@ Tailscale network directly and reads the value itself.
 Built originally to show a Tesla's battery percentage on a Pixel Watch 3, but there's nothing
 Tesla-specific about it: point it at any broker/topic and it'll show whatever's there.
 
+## Example Usecases
+
+- Show Tesla Charge % from TeslaMate on Pixel Watch
+- Show Homelab temperature
+  
 ## How it works
 
 The watch wakes up on a schedule you pick (1/5/10/30 minutes), joins your tailnet using an
@@ -16,22 +19,10 @@ embedded userspace Tailscale client, connects to your MQTT broker, reads the top
 value, disconnects from both, and leaves the tailnet — then goes back to sleep until the next
 cycle. It never holds a connection open.
 
-This app used to be a phone+watch pair, with the phone relaying MQTT data to the watch over
-Android's Wear Data Layer. That path turned out to be fundamentally broken on a GrapheneOS phone
-— Android's `CompanionDeviceManager` rejects a non-Google-attested phone's secure channel outright,
-which both of Android's Wear sync APIs depend on, and no permission or workaround fixes that; see
-[AGENTS.md](AGENTS.md) for the full story. Removing the phone from the picture entirely sidesteps
-it, and is arguably the better design anyway — one less thing to pair, one less thing that can
-silently stop syncing.
-
 ## Installing
 
 Pick one:
 
-- **Download from Obtainium** — Obtainium checks GitHub for updates and is free & open-source. Use
-  the badge above, or add `https://github.com/lviss/mqtt2wear` directly. Turn on **"Include
-  prereleases"** if you want to track a specific pull request's build instead of only tagged
-  releases.
 - **Download a release** — see the [Releases page](https://github.com/lviss/mqtt2wear/releases)
   for a signed APK attached to each tagged release (`mqtt2wear-vX.Y.Z.apk`) and to each open pull
   request's pre-release.
