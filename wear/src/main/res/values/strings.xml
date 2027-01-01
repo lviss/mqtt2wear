@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">mqtt2wear</string>
-    <string name="complication_label">MQTT value</string>
+    <string name="complication_label_text">MQTT value (text)</string>
+    <string name="complication_label_percent">MQTT value (%)</string>
 </resources>

@@ -2,14 +2,19 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
         android:allowBackup="true"
         android:icon="@android:drawable/ic_dialog_info"
         android:label="@string/app_name"
         android:theme="@style/Theme.Mqtt2WearWear">
 
-        <!-- No matching phone app is required to *install* this (standalone=true), but it has
-             nothing to show until the mobile app is set up and paired; see AGENTS.md. -->
+        <!-- Standalone: no phone app or pairing of any kind is involved at all; see AGENTS.md. -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
             android:value="true" />
@@ -25,42 +30,65 @@
             </intent-filter>
         </activity>
 
-        <!-- Manifest-registered Data Layer listener, scoped to this one path: the system can
-             deliver a change to this service without it needing to already be running, without
-             also waking it for unrelated Data Layer events (BIND_LISTENER's deprecated,
-             deliver-everything behavior; see AGENTS.md). -->
-        <service
-            android:name=".sync.ValueListenerService"
+        <receiver
+            android:name=".alarm.PollAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".alarm.BootReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-                <!-- pathPrefix (not the stricter exact-match path), matching Google's own
-                     Data Layer manifest-listener sample; must match Mqtt2WearContract.VALUE_PATH,
-                     which XML can't reference directly. -->
-                <data
-                    android:scheme="wear"
-                    android:host="*"
-                    android:pathPrefix="/mqtt2wear/value" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
-        </service>
+        </receiver>
 
+        <!-- adb-driven configuration; see SetSettingsReceiver's own doc comment and AGENTS.md
+             for why this exists alongside the on-watch RemoteInput settings UI. -->
+        <receiver
+            android:name=".settings.SetSettingsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.mqtt2wear.wear.action.SET_SETTINGS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Two separate data sources (not one supporting both types) so a watch face's
+             complication picker lists them distinctly and the user can tell which rendering
+             they're choosing; see ComplicationRendering.kt's doc comment. -->
         <service
-            android:name=".complication.ValueComplicationService"
+            android:name=".complication.TextValueComplicationService"
             android:exported="true"
             android:icon="@android:drawable/ic_dialog_info"
-            android:label="@string/complication_label"
+            android:label="@string/complication_label_text"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
             <intent-filter>
                 <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
             </intent-filter>
-            <!-- 0 = event-driven only: the listener service above asks for an update whenever
-                 the phone pushes a new value, so the system should never poll this on a timer. -->
+            <!-- 0 = event-driven only: PollAlarmReceiver asks for an update itself right after
+                 each poll cycle finishes, so the system should never poll this on a timer. -->
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="0" />
             <meta-data
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
                 android:value="SHORT_TEXT" />
+        </service>
+
+        <service
+            android:name=".complication.PercentValueComplicationService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_dialog_info"
+            android:label="@string/complication_label_percent"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="0" />
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="RANGED_VALUE" />
         </service>
 
     </application>

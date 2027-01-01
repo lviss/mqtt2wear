@@ -1,3 +1,0 @@
-<resources>
-    <style name="Theme.Mqtt2Wear" parent="android:Theme.Material.Light.NoActionBar" />
-</resources>

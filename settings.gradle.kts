@@ -15,6 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "mqtt2wear"
-include(":common")
-include(":mobile")
 include(":wear")
