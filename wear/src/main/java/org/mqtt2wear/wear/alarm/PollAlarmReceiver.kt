@@ -46,38 +46,66 @@ class PollAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        // Everything below the settings read used to run outside any try/finally that reaches
+        // AlarmScheduler, so an exception there (from SettingsStore.current() itself, or from
+        // acquireWakeLock) would propagate out of runPollCycle uncaught -- the calling
+        // scope.launch's bare SupervisorJob isolates that failure but never reschedules, which
+        // permanently ends the self-rescheduling chain after whichever link threw. The whole
+        // decision now lives in one outer try/finally so a reschedule (or cancel, if we managed
+        // to confirm the user turned it off) always happens, no matter what fails above it.
+        // Defaults to rescheduling at the fallback interval rather than cancelling on a settings-
+        // read failure specifically so a transient error doesn't strand the user the same way a
+        // confirmed "disabled" reading should -- only a successful read of enabled=false or an
+        // incomplete configuration earns an actual cancel().
         suspend fun runPollCycle(context: Context) {
             val settingsStore = SettingsStore(context)
-            val settings = settingsStore.current()
-            if (!settings.enabled || !settings.isConfigured) {
-                AlarmScheduler.cancel(context)
-                return
-            }
-
-            val wakeLock = acquireWakeLock(context)
+            var shouldReschedule = true
+            var delayMillis = PollInterval.DEFAULT.millis
             try {
-                val valueStore = ValueStore(context)
-                try {
-                    val value = TailscaleMqttFetcher.fetchOnce(context, settings)
-                    valueStore.saveSuccess(value, settings.unitLabel)
-                } catch (e: Exception) {
-                    // Deliberately keeps the last known good value: a failed poll is just
-                    // retried next cycle, same policy the phone-relay design used.
-                    Log.w(TAG, "Poll failed, keeping last known value", e)
-                    valueStore.saveError(e.message ?: e.toString())
+                Log.i(TAG, "Poll cycle starting")
+                val settings = settingsStore.current()
+                delayMillis = PollInterval.fromMinutes(settings.intervalMinutes).millis
+                if (!settings.enabled || !settings.isConfigured) {
+                    shouldReschedule = false
+                    return
                 }
-                // Both data sources read from the same ValueStore, so nudge both regardless of
-                // which one (if either) is actually assigned to a watch face slot right now --
-                // requestUpdateAll on a data source nobody has assigned is a harmless no-op.
-                for (service in listOf(TextValueComplicationService::class.java, PercentValueComplicationService::class.java)) {
-                    ComplicationDataSourceUpdateRequester.create(
-                        context = context,
-                        complicationDataSourceComponent = ComponentName(context, service),
-                    ).requestUpdateAll()
+
+                val wakeLock = acquireWakeLock(context)
+                try {
+                    val valueStore = ValueStore(context)
+                    try {
+                        val value = TailscaleMqttFetcher.fetchOnce(context, settings)
+                        valueStore.saveSuccess(value, settings.unitLabel)
+                    } catch (e: Exception) {
+                        // Deliberately keeps the last known good value: a failed poll is just
+                        // retried next cycle, same policy the phone-relay design used.
+                        Log.w(TAG, "Poll failed, keeping last known value", e)
+                        valueStore.saveError(e.message ?: e.toString())
+                    }
+                    // Both data sources read from the same ValueStore, so nudge both regardless of
+                    // which one (if either) is actually assigned to a watch face slot right now --
+                    // requestUpdateAll on a data source nobody has assigned is a harmless no-op.
+                    for (service in listOf(TextValueComplicationService::class.java, PercentValueComplicationService::class.java)) {
+                        ComplicationDataSourceUpdateRequester.create(
+                            context = context,
+                            complicationDataSourceComponent = ComponentName(context, service),
+                        ).requestUpdateAll()
+                    }
+                } finally {
+                    wakeLock.release()
                 }
             } finally {
-                wakeLock.release()
-                AlarmScheduler.scheduleNext(context, PollInterval.fromMinutes(settings.intervalMinutes).millis)
+                try {
+                    if (shouldReschedule) {
+                        AlarmScheduler.scheduleNext(context, delayMillis)
+                        Log.i(TAG, "Poll cycle finished, rescheduled in ${delayMillis}ms")
+                    } else {
+                        AlarmScheduler.cancel(context)
+                        Log.i(TAG, "Poll cycle finished, alarm cancelled (disabled or unconfigured)")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to resync alarm state after poll cycle", e)
+                }
             }
         }
 
